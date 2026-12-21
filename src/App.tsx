@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CloudSun,
   History,
@@ -41,6 +41,7 @@ const RadarView = lazy(() =>
 import { ApiError, fetchForecast, parseLocationFromUrl } from './lib/api';
 import { DONATION_LABEL, DONATION_URL } from './lib/config';
 import { formatRelativeAge } from './lib/format';
+import { isForecastStale } from './lib/freshness';
 import {
   applyThemePreference,
   hasChosenLocation,
@@ -77,6 +78,14 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [, setClockTick] = useState(0);
+
+  const inFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const forecastRef = useRef<ForecastResponse | null>(null);
+  forecastRef.current = forecast;
+  const offlineRef = useRef<string | null>(null);
+  offlineRef.current = offlineCachedAt;
 
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
@@ -122,19 +131,33 @@ export function App() {
   };
 
   const loadWeather = useCallback(
-    async (loc: SavedLocation, opts?: { nocache?: boolean; signal?: AbortSignal }) => {
+    async (
+      loc: SavedLocation,
+      opts?: { nocache?: boolean; silent?: boolean; signal?: AbortSignal },
+    ) => {
       const label = loc.state ? `${loc.name}, ${loc.state}` : loc.name;
-      if (opts?.nocache) setRefreshing(true);
+      const seq = ++requestSeqRef.current;
+      inFlightRef.current = true;
+      if (opts?.nocache || opts?.silent) setRefreshing(true);
       else setLoading(true);
-      setError(null);
-      setOfflineCachedAt(null);
+      if (!opts?.silent) {
+        setError(null);
+        setOfflineCachedAt(null);
+      }
 
       try {
         const data = await fetchForecast(loc.lat, loc.lon, label, opts);
+        if (seq !== requestSeqRef.current) return;
         setForecast(data);
+        setOfflineCachedAt(null);
+        setError(null);
         saveLastForecast(loc.id, data);
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (seq !== requestSeqRef.current) return;
+
+        // On silent background auto-refresh, keep the currently rendered forecast intact
+        if (opts?.silent && forecastRef.current) return;
 
         // If offline or upstream hiccup, show last cached forecast cleanly
         const cached = loadLastForecast(loc.id);
@@ -145,14 +168,75 @@ export function App() {
           setError(err instanceof Error ? err.message : 'Unable to load weather forecast.');
         }
       } finally {
-        if (!opts?.signal?.aborted) {
-          setLoading(false);
-          setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          inFlightRef.current = false;
+          if (!opts?.signal?.aborted) {
+            setLoading(false);
+            setRefreshing(false);
+          }
         }
       }
     },
     [],
   );
+
+  const refreshIfStale = useCallback(
+    (forceWhenOffline = false) => {
+      if (inFlightRef.current) return;
+      const current = forecastRef.current;
+      if (!current) return;
+      const stale = isForecastStale(current.fetchedAt, current.nextHour.hasPrecip);
+      const shouldRecoverOffline = forceWhenOffline && offlineRef.current !== null;
+      if (stale || shouldRecoverOffline) {
+        void loadWeather(activeLocation, { nocache: true, silent: true });
+      }
+    },
+    [activeLocation, loadWeather],
+  );
+
+  // Auto-refresh stale forecast on app resume, focus, reconnect, and 60-second heartbeat
+  useEffect(() => {
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        setClockTick((n) => n + 1);
+        refreshIfStale(true);
+      }
+    };
+    const onFocusOrPageShow = () => {
+      setClockTick((n) => n + 1);
+      refreshIfStale(true);
+    };
+    const onOnline = () => {
+      refreshIfStale(true);
+    };
+
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onFocusOrPageShow);
+    window.addEventListener('pageshow', onFocusOrPageShow);
+    window.addEventListener('online', onOnline);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setClockTick((n) => n + 1);
+        refreshIfStale(false);
+      }
+    }, 60_000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onFocusOrPageShow);
+      window.removeEventListener('pageshow', onFocusOrPageShow);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(intervalId);
+    };
+  }, [refreshIfStale]);
+
+  // Also check freshness whenever the user returns to the main Forecast tab
+  useEffect(() => {
+    if (activeTab === 'forecast') {
+      refreshIfStale(true);
+    }
+  }, [activeTab, refreshIfStale]);
 
   // Load forecast whenever active location changes & keep URL synced
   useEffect(() => {

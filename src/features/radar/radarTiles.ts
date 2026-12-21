@@ -1,4 +1,4 @@
-import type maplibregl from 'maplibre-gl';
+import maplibregl from 'maplibre-gl';
 import type {
   RadarManifestResponse,
   RadarPaletteId,
@@ -69,28 +69,184 @@ export function getRadarPalette(id: RadarPaletteId): RadarPaletteOption {
 
 /**
  * OpenFreeMap vector basemap styles:
- * - Fiord: deep Dark Sky–style slate-navy for dark mode
+ * - Dark: deep crisp obsidian charcoal so clouds and precipitation pop cleanly with zero blue haze
  * - Positron: crisp minimal light canvas for light mode
  */
 export function openFreeMapStyleUrl(dark: boolean): string {
   return dark
-    ? 'https://tiles.openfreemap.org/styles/fiord'
+    ? 'https://tiles.openfreemap.org/styles/dark'
     : 'https://tiles.openfreemap.org/styles/positron';
 }
 
 /**
- * Find the lowest boundary or symbol (text label) layer in the current MapLibre style
- * so weather radar and satellite overlays render UNDER state lines, highway shields,
- * and city names instead of obscuring them.
+ * Tune OpenFreeMap Dark basemap paint properties on load for crisp dark-charcoal contrast,
+ * distinct ink-slate water, clean state boundaries, and bright legible city labels over storms.
+ */
+export function polishBasemapForRadar(map: maplibregl.Map, dark: boolean): void {
+  if (!dark) return;
+
+  const setPaint = (layerId: string, prop: string, value: unknown) => {
+    if (map.getLayer(layerId)) {
+      try {
+        map.setPaintProperty(layerId, prop, value);
+      } catch {
+        // Ignore if upstream style renamed a layer property
+      }
+    }
+  };
+
+  setPaint('background', 'background-color', '#0a0e14');
+  setPaint('water', 'fill-color', '#131b26');
+  setPaint('waterway', 'line-color', '#131b26');
+  setPaint('landcover_wood', 'fill-color', '#10161e');
+  setPaint('landuse_park', 'fill-color', '#10161e');
+  setPaint('landuse_residential', 'fill-color', '#0e131b');
+  setPaint('building', 'fill-color', '#0b0f16');
+
+  setPaint('boundary_state', 'line-color', '#475569');
+  setPaint('boundary_country_z0-4', 'line-color', '#52627a');
+  setPaint('boundary_country_z5-', 'line-color', '#52627a');
+
+  const labelLayers = [
+    'place_other',
+    'place_suburb',
+    'place_village',
+    'place_town',
+    'place_city',
+    'place_city_large',
+    'place_state',
+    'place_country_other',
+    'place_country_minor',
+    'place_country_major',
+  ];
+  for (const id of labelLayers) {
+    setPaint(id, 'text-color', '#cbd5e1');
+    setPaint(id, 'text-halo-color', 'rgba(8, 12, 20, 0.92)');
+    setPaint(id, 'text-halo-width', 1.4);
+  }
+  setPaint('highway_name_other', 'text-color', '#94a3b8');
+  setPaint('highway_name_motorway', 'text-color', '#94a3b8');
+}
+
+/**
+ * Find the lowest boundary, road-label, or place-label layer in the MapLibre style
+ * so weather radar and satellite clouds render ABOVE land/water/roads and UNDER
+ * state borders, highway shields, and city/state names.
  */
 export function findRadarInsertBeforeId(map: maplibregl.Map): string | undefined {
   const layers = map.getStyle()?.layers ?? [];
   for (const layer of layers) {
-    if (layer.type === 'symbol') return layer.id;
     const sourceLayer = 'source-layer' in layer ? layer['source-layer'] : undefined;
-    if (sourceLayer === 'boundary') return layer.id;
+    if (
+      sourceLayer === 'boundary' ||
+      sourceLayer === 'transportation_name' ||
+      sourceLayer === 'place'
+    ) {
+      return layer.id;
+    }
+  }
+  for (const layer of layers) {
+    if (layer.type === 'symbol') return layer.id;
   }
   return undefined;
+}
+
+/**
+ * Pure pixel transform that removes warm-ground clear-sky IR haze from GOES satellite tiles
+ * and boosts true cloud decks into crisp white (dark mode) or cool slate (light mode).
+ */
+export function filterSatelliteCloudPixels(rgba: Uint8ClampedArray, dark: boolean): void {
+  const cloudR = dark ? 238 : 65;
+  const cloudG = dark ? 245 : 80;
+  const cloudB = dark ? 255 : 102;
+  const maxAlpha = dark ? 228 : 196;
+
+  // Empirically calibrated against LibreWXR GOES IR tiles:
+  // clear sky / warm ground haze has effective lum*alpha <= 0.14; solid cloud tops reach 0.45-0.60.
+  const floor = 0.14;
+  const span = 0.36;
+
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3];
+    if (a === 0) continue;
+    const score = (rgba[i] / 255) * (a / 255);
+    if (score <= floor) {
+      rgba[i + 3] = 0;
+      continue;
+    }
+    const norm = Math.min(1, (score - floor) / span);
+    const curved = Math.pow(norm, 0.82);
+    rgba[i] = cloudR;
+    rgba[i + 1] = cloudG;
+    rgba[i + 2] = cloudB;
+    rgba[i + 3] = Math.round(curved * maxAlpha);
+  }
+}
+
+let cloudProtocolRegistered = false;
+
+/**
+ * Register the `ps-clouds://` MapLibre tile protocol once so GOES infrared cloud tiles
+ * render cleanly without clear-sky haze on both dark and light basemaps.
+ */
+export function ensureCloudTileProtocol(): void {
+  if (cloudProtocolRegistered || typeof window === 'undefined') return;
+  cloudProtocolRegistered = true;
+
+  maplibregl.addProtocol('ps-clouds', async (params, abortController) => {
+    const raw = params.url.replace(/^ps-clouds:\/\//, '');
+    const slashIdx = raw.indexOf('/');
+    const mode = slashIdx > 0 ? raw.slice(0, slashIdx) : 'dark';
+    const upstreamUrl = slashIdx > 0 ? raw.slice(slashIdx + 1) : raw;
+    const isDark = mode !== 'light';
+
+    const res = await fetch(upstreamUrl, { signal: abortController.signal });
+    if (!res.ok) {
+      throw new Error(`Satellite tile failed: ${res.status}`);
+    }
+    const blob = await res.blob();
+
+    if (typeof createImageBitmap !== 'function') {
+      return { data: await blob.arrayBuffer() };
+    }
+
+    const bitmap = await createImageBitmap(blob);
+    try {
+      let outBlob: Blob | null = null;
+      if (typeof OffscreenCanvas !== 'undefined') {
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0);
+          const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+          filterSatelliteCloudPixels(img.data, isDark);
+          ctx.putImageData(img, 0, 0);
+          outBlob = await canvas.convertToBlob({ type: 'image/png' });
+        }
+      } else if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0);
+          const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+          filterSatelliteCloudPixels(img.data, isDark);
+          ctx.putImageData(img, 0, 0);
+          outBlob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), 'image/png'),
+          );
+        }
+      }
+
+      if (outBlob) {
+        return { data: await outBlob.arrayBuffer() };
+      }
+      return { data: await blob.arrayBuffer() };
+    } finally {
+      bitmap.close();
+    }
+  });
 }
 
 export function buildLibreWxrRadarTileUrl(
@@ -104,10 +260,14 @@ export function buildLibreWxrRadarTileUrl(
   return `${cleanHost}${path}/512/{z}/{x}/{y}/${schemeId}/1_1.png`;
 }
 
-export function buildLibreWxrSatelliteTileUrl(host: string, path: string): string {
+export function buildLibreWxrSatelliteTileUrl(
+  host: string,
+  path: string,
+  dark = true,
+): string {
   const cleanHost = host.replace(/\/+$/, '');
-  // GOES infrared cloud deck (scheme 0, options 0_0)
-  return `${cleanHost}${path}/512/{z}/{x}/{y}/0/0_0.png`;
+  // Route GOES IR clouds through haze-removing protocol so clear skies stay 100% transparent
+  return `ps-clouds://${dark ? 'dark' : 'light'}/${cleanHost}${path}/512/{z}/{x}/{y}/0/0_0.png`;
 }
 
 export function buildFallbackNoaaMrmsTileUrl(
@@ -156,12 +316,13 @@ function findNearestSatelliteId(
 
 /**
  * Convert a server RadarManifestResponse into display-ready MapLibre frames
- * for the selected palette and location timezone.
+ * for the selected palette, theme, and location timezone.
  */
 export function resolveRadarTimeline(
   manifest: RadarManifestResponse,
   paletteId: RadarPaletteId,
   timezone: string,
+  dark = true,
 ): {
   frames: ResolvedRadarFrame[];
   satellites: ResolvedSatelliteLayer[];
@@ -214,7 +375,7 @@ export function resolveRadarTimeline(
       ? manifest.satelliteFrames.map((sat) => ({
           id: sat.id,
           timeEpochSec: sat.timeEpochSec,
-          tileUrl: buildLibreWxrSatelliteTileUrl(manifest.host, sat.path),
+          tileUrl: buildLibreWxrSatelliteTileUrl(manifest.host, sat.path, dark),
         }))
       : [];
 

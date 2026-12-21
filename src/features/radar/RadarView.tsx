@@ -8,6 +8,7 @@ import type {
   RadarPaletteId,
 } from '../../../shared/types';
 import { fetchRadarManifest } from '../../lib/api';
+import { isTimestampStale, RADAR_STALE_MS } from '../../lib/freshness';
 import {
   loadRadarClouds,
   loadRadarPalette,
@@ -16,10 +17,12 @@ import {
 } from '../../lib/storage';
 import {
   buildClientFallbackManifest,
+  ensureCloudTileProtocol,
   findRadarInsertBeforeId,
   getRadarPalette,
   NOAA_MRMS_LEGEND_GRADIENT,
   openFreeMapStyleUrl,
+  polishBasemapForRadar,
   RADAR_PALETTES,
   resolveRadarTimeline,
 } from './radarTiles';
@@ -91,10 +94,26 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
     return () => controller.abort();
   }, [loadManifest]);
 
+  // Auto-refresh radar frames if stale when resuming the app or staying on the Radar tab
+  useEffect(() => {
+    const checkStale = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (manifest && isTimestampStale(manifest.generatedAt, RADAR_STALE_MS)) {
+        void loadManifest(true);
+      }
+    };
+    document.addEventListener('visibilitychange', checkStale);
+    const timer = window.setInterval(checkStale, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', checkStale);
+      window.clearInterval(timer);
+    };
+  }, [manifest, loadManifest]);
+
   const timeline = useMemo(() => {
     const effective = manifest ?? buildClientFallbackManifest(regionKey);
-    return resolveRadarTimeline(effective, palette, timezone);
-  }, [manifest, regionKey, palette, timezone]);
+    return resolveRadarTimeline(effective, palette, timezone, resolvedDark);
+  }, [manifest, regionKey, palette, timezone, resolvedDark]);
 
   activeSatIdRef.current = timeline.frames[frameIdx]?.satelliteId ?? null;
 
@@ -109,6 +128,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
     const el = containerRef.current;
     if (!el) return;
 
+    ensureCloudTileProtocol();
     setMapReady(false);
     mountedRadarIdsRef.current = [];
     mountedSatIdsRef.current = [];
@@ -135,6 +155,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
     markerRef.current = marker;
 
     map.on('load', () => {
+      polishBasemapForRadar(map, resolvedDark);
       setMapReady(true);
     });
 
@@ -241,7 +262,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
         : findRadarInsertBeforeId(map);
 
     const activeSatId = activeSatIdRef.current;
-    const satOpacity = resolvedDark ? 0.34 : 0.4;
+    const satOpacity = resolvedDark ? 0.72 : 0.66;
 
     for (const sat of timeline.satellites) {
       const srcId = `sat-src-${sat.id}`;
@@ -288,8 +309,8 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
     if (showClouds && timeline.satellites.length > 0) {
       const currentFrame = timeline.frames[frameIdx];
       const activeSatId = currentFrame?.satelliteId ?? null;
-      const baseSatOpacity = resolvedDark ? 0.34 : 0.4;
-      const satOpacity = currentFrame?.kind === 'future' ? baseSatOpacity * 0.55 : baseSatOpacity;
+      const baseSatOpacity = resolvedDark ? 0.72 : 0.66;
+      const satOpacity = currentFrame?.kind === 'future' ? baseSatOpacity * 0.5 : baseSatOpacity;
       for (const sat of timeline.satellites) {
         const lyrId = `sat-lyr-${sat.id}`;
         if (map.getLayer(lyrId)) {
@@ -366,7 +387,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
     >
       <div
         ref={containerRef}
-        className="h-full w-full"
+        className="ps-map-surface h-full w-full"
         onClick={() => {
           if (paletteMenuOpen) setPaletteMenuOpen(false);
         }}

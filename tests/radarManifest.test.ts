@@ -8,6 +8,7 @@ import {
 import {
   buildLibreWxrRadarTileUrl,
   buildLibreWxrSatelliteTileUrl,
+  filterSatelliteCloudPixels,
   openFreeMapStyleUrl,
   resolveRadarTimeline,
 } from '../src/features/radar/radarTiles';
@@ -51,6 +52,7 @@ describe('radar manifest & timeline helpers', () => {
     expect(timeline.frames[14].offsetMinutes).toBe(60);
     expect(timeline.frames[8].tileUrl).toContain('/512/{z}/{x}/{y}/8/1_1.png');
     expect(timeline.frames[8].satelliteId).toBeTruthy();
+    expect(timeline.satellites[0].tileUrl).toContain('ps-clouds://dark/');
     expect(timeline.satellites[0].tileUrl).toContain('/512/{z}/{x}/{y}/0/0_0.png');
   });
 
@@ -83,15 +85,30 @@ describe('radar manifest & timeline helpers', () => {
     expect(liveOnly.frames[0].tileUrl).toContain('hawaii_bref_qcd');
   });
 
-  it('uses Fiord for dark mode, Positron for light mode, and maps schemes properly', () => {
-    expect(openFreeMapStyleUrl(true)).toBe('https://tiles.openfreemap.org/styles/fiord');
+  it('uses Dark for dark mode, Positron for light mode, and removes clear-sky cloud haze', () => {
+    expect(openFreeMapStyleUrl(true)).toBe('https://tiles.openfreemap.org/styles/dark');
     expect(openFreeMapStyleUrl(false)).toBe('https://tiles.openfreemap.org/styles/positron');
     expect(buildLibreWxrRadarTileUrl('https://api.librewxr.net', '/v2/radar/123', 'classic')).toBe(
       'https://api.librewxr.net/v2/radar/123/512/{z}/{x}/{y}/4/1_1.png',
     );
-    expect(buildLibreWxrSatelliteTileUrl('https://api.librewxr.net', '/v2/satellite/123')).toBe(
-      'https://api.librewxr.net/v2/satellite/123/512/{z}/{x}/{y}/0/0_0.png',
+    expect(buildLibreWxrSatelliteTileUrl('https://api.librewxr.net', '/v2/satellite/123', true)).toBe(
+      'ps-clouds://dark/https://api.librewxr.net/v2/satellite/123/512/{z}/{x}/{y}/0/0_0.png',
     );
+    expect(buildLibreWxrSatelliteTileUrl('https://api.librewxr.net', '/v2/satellite/123', false)).toBe(
+      'ps-clouds://light/https://api.librewxr.net/v2/satellite/123/512/{z}/{x}/{y}/0/0_0.png',
+    );
+
+    // Pixel 0: low-opacity clear-sky warm ground haze -> should become fully transparent
+    // Pixel 1: dense bright cloud top -> should become crisp opaque white in dark mode
+    const rgba = new Uint8ClampedArray([
+      80, 80, 80, 50,
+      195, 195, 195, 185,
+    ]);
+    filterSatelliteCloudPixels(rgba, true);
+    expect(rgba[3]).toBe(0);
+    expect(rgba[4]).toBe(238);
+    expect(rgba[7]).toBeGreaterThan(180);
+
     expect(normalizeMrmsRegion('alaska')).toBe('alaska');
     expect(normalizeMrmsRegion('unknown')).toBe('conus');
   });

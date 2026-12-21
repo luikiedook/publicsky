@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ChevronRight, X } from 'lucide-react';
 import type { WeatherAlert } from '../../../shared/types';
 import { ModalDialog } from '../../components/ModalDialog';
+import { loadDismissedAlertIds, saveDismissedAlertIds } from '../../lib/storage';
 
 interface AlertBannerProps {
   alerts: WeatherAlert[];
@@ -38,65 +39,127 @@ function severityColors(severity: WeatherAlert['severity']) {
 
 export function AlertBanner({ alerts }: AlertBannerProps) {
   const [selected, setSelected] = useState<WeatherAlert | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<string[]>(() => loadDismissedAlertIds());
+
+  const dismissedSet = useMemo(() => new Set(dismissedIds), [dismissedIds]);
+
+  const visibleAlerts = useMemo(
+    () => alerts.filter((alert) => !dismissedSet.has(alert.id)),
+    [alerts, dismissedSet],
+  );
+  const dismissedActiveCount = alerts.length - visibleAlerts.length;
 
   if (alerts.length === 0) return null;
 
-  const primary = alerts[0];
-  const tone = severityColors(primary.severity);
+  const handleDismiss = (alertId: string) => {
+    setDismissedIds((prev) => {
+      if (prev.includes(alertId)) return prev;
+      const next = [alertId, ...prev].slice(0, 50);
+      saveDismissedAlertIds(next);
+      return next;
+    });
+    if (selected?.id === alertId) {
+      setSelected(null);
+    }
+  };
+
+  const handleRestoreAlerts = () => {
+    const activeIds = new Set(alerts.map((a) => a.id));
+    setDismissedIds((prev) => {
+      const next = prev.filter((id) => !activeIds.has(id));
+      saveDismissedAlertIds(next);
+      return next;
+    });
+  };
 
   return (
     <>
       <section aria-label="Active weather alerts" className="space-y-2">
-        {alerts.map((alert) => {
+        {visibleAlerts.map((alert) => {
           const colors = severityColors(alert.severity);
           return (
-            <button
+            <div
               key={alert.id}
-              type="button"
-              onClick={() => setSelected(alert)}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-opacity hover:opacity-90"
+              className="flex w-full items-center gap-1 rounded-2xl pr-2"
               style={{
                 backgroundColor: colors.bg,
                 border: `1px solid ${colors.border}`,
               }}
             >
-              <div className="flex items-start gap-3 min-w-0">
-                <AlertTriangle
-                  size={18}
-                  className="mt-0.5 shrink-0"
+              <button
+                type="button"
+                onClick={() => setSelected(alert)}
+                className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-2xl py-3 pl-4 pr-1 text-left transition-opacity hover:opacity-90"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <AlertTriangle
+                    size={18}
+                    className="mt-0.5 shrink-0"
+                    style={{ color: colors.accent }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold leading-tight">{alert.event}</span>
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                        style={{
+                          backgroundColor: colors.border,
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {alert.severity}
+                      </span>
+                    </div>
+                    <p
+                      className="mt-0.5 truncate text-xs"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {alert.headline}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight
+                  size={16}
+                  className="shrink-0"
                   style={{ color: colors.accent }}
                   aria-hidden="true"
                 />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold leading-tight">{alert.event}</span>
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                      style={{
-                        backgroundColor: colors.border,
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      {alert.severity}
-                    </span>
-                  </div>
-                  <p
-                    className="mt-0.5 truncate text-xs"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {alert.headline}
-                  </p>
-                </div>
-              </div>
-              <ChevronRight
-                size={16}
-                className="shrink-0"
-                style={{ color: tone.accent }}
-                aria-hidden="true"
-              />
-            </button>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDismiss(alert.id)}
+                aria-label={`Dismiss ${alert.event}`}
+                title="Dismiss alert"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/15"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
           );
         })}
+
+        {dismissedActiveCount > 0 && (
+          <div className="flex items-center justify-end px-1">
+            <button
+              type="button"
+              onClick={handleRestoreAlerts}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--bg-surface-subtle)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <AlertTriangle size={11} className="text-amber-400" aria-hidden="true" />
+              <span>
+                {dismissedActiveCount} active {dismissedActiveCount === 1 ? 'alert' : 'alerts'} dismissed · Show
+              </span>
+            </button>
+          </div>
+        )}
       </section>
 
       <ModalDialog
@@ -126,6 +189,21 @@ export function AlertBanner({ alerts }: AlertBannerProps) {
             )}
             <div className="whitespace-pre-line text-xs" style={{ color: 'var(--text-secondary)' }}>
               {selected.description}
+            </div>
+            <div className="flex justify-end pt-2 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
+              <button
+                type="button"
+                onClick={() => handleDismiss(selected.id)}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Dismiss Alert</span>
+              </button>
             </div>
           </div>
         )}

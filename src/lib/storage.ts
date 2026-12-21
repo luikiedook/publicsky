@@ -15,6 +15,7 @@ const KEYS = {
   lastForecastPrefix: 'publicsky:last-forecast:',
   radarPalette: 'publicsky:radar-palette:v1',
   radarClouds: 'publicsky:radar-clouds:v1',
+  dismissedAlerts: 'publicsky:dismissed-alerts:v1',
 };
 
 export const DEFAULT_US_LOCATIONS: SavedLocation[] = [
@@ -181,6 +182,27 @@ export function loadRadarClouds(): boolean {
 export function saveRadarClouds(enabled: boolean): void {
   try {
     localStorage.setItem(KEYS.radarClouds, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDismissedAlertIds(): string[] {
+  try {
+    const raw = localStorage.getItem(KEYS.dismissedAlerts);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string').slice(0, 50)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDismissedAlertIds(ids: string[]): void {
+  try {
+    localStorage.setItem(KEYS.dismissedAlerts, JSON.stringify(ids.slice(0, 50)));
   } catch {
     // ignore
   }

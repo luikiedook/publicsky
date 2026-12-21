@@ -251,3 +251,12 @@ input[type='range'].ps-range::-moz-range-thumb {
   font-size: 10px !important;
   opacity: 0.85;
 }
+
+/* Prevent pale blue Android tap/selection highlight over interactive radar maps */
+.ps-map-surface,
+.ps-map-surface .maplibregl-canvas {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  outline: none;
+}

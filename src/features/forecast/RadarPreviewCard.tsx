@@ -9,6 +9,7 @@ import {
   buildClientFallbackManifest,
   findRadarInsertBeforeId,
   openFreeMapStyleUrl,
+  polishBasemapForRadar,
   resolveRadarTimeline,
 } from '../radar/radarTiles';
 
@@ -89,6 +90,7 @@ export function RadarPreviewCard({
     };
 
     map.on('load', () => {
+      polishBasemapForRadar(map, resolvedDark);
       void mountRadarLayer();
     });
 
@@ -107,10 +109,10 @@ export function RadarPreviewCard({
       <button
         type="button"
         onClick={onOpenFullRadar}
-        className="group relative block h-44 w-full text-left sm:h-52"
+        className="ps-map-surface group relative block h-44 w-full text-left sm:h-52"
         aria-label="Open full animated radar map"
       >
-        <div ref={containerRef} className="h-full w-full pointer-events-none" />
+        <div ref={containerRef} className="ps-map-surface h-full w-full pointer-events-none" />
 
         {/* Center pin */}
         <span
