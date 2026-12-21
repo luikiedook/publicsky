@@ -1,5 +1,5 @@
 import { ExternalLink, Heart, Monitor, Moon, Sun } from 'lucide-react';
-import type { ThemePreference, UnitSystem } from '../../../shared/types';
+import type { TextSizePreference, ThemePreference, UnitSystem } from '../../../shared/types';
 import { ModalDialog } from '../../components/ModalDialog';
 import { DONATION_LABEL, DONATION_URL } from '../../lib/config';
 
@@ -11,6 +11,8 @@ interface SettingsDialogProps {
   theme: ThemePreference;
   systemDark: boolean;
   onChangeTheme: (theme: ThemePreference) => void;
+  textSize: TextSizePreference;
+  onChangeTextSize: (size: TextSizePreference) => void;
 }
 
 export function SettingsDialog({
@@ -21,6 +23,8 @@ export function SettingsDialog({
   theme,
   systemDark,
   onChangeTheme,
+  textSize,
+  onChangeTextSize,
 }: SettingsDialogProps) {
   const themeOptions: Array<{
     id: ThemePreference;
@@ -72,7 +76,7 @@ export function SettingsDialog({
                   }}
                 >
                   <div className="text-sm font-semibold">{opt.label}</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  <div className="text-2xs" style={{ color: 'var(--text-secondary)' }}>
                     {opt.detail}
                   </div>
                 </button>
@@ -106,10 +110,56 @@ export function SettingsDialog({
                   </span>
                   <span className="text-xs font-semibold">{opt.label}</span>
                   {opt.detail && (
-                    <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <span className="text-3xs" style={{ color: 'var(--text-muted)' }}>
                       {opt.detail}
                     </span>
                   )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Dynamic typography size preference (scales text without bloating layout chrome) */}
+        <div>
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
+            Text Size
+          </h2>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'default', label: 'Default', detail: '100%', sampleSize: '0.875rem' },
+                { id: 'large', label: 'Large', detail: '115%', sampleSize: '1.05rem' },
+                { id: 'xlarge', label: 'Extra Large', detail: '130%', sampleSize: '1.22rem' },
+              ] as const
+            ).map((opt) => {
+              const active = textSize === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeTextSize(opt.id)}
+                  aria-pressed={active}
+                  className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2.5 text-center transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+                    border: active ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <span
+                    className="font-semibold leading-tight"
+                    style={{
+                      fontSize: opt.sampleSize,
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
+                    }}
+                    aria-hidden="true"
+                  >
+                    Aa
+                  </span>
+                  <span className="text-xs font-semibold leading-tight">{opt.label}</span>
+                  <span className="text-3xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {opt.detail}
+                  </span>
                 </button>
               );
             })}
@@ -167,7 +217,7 @@ export function SettingsDialog({
 
         {/* Required CC BY 4.0 & Public-Domain Data Attributions */}
         <div className="space-y-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          <h2 className="font-semibold uppercase tracking-wide text-[11px]">
+          <h2 className="font-semibold uppercase tracking-wide text-2xs">
             Data Sources &amp; Attribution
           </h2>
           <ul className="space-y-1 leading-relaxed">

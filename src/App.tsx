@@ -14,6 +14,7 @@ import {
 import type {
   ForecastResponse,
   SavedLocation,
+  TextSizePreference,
   ThemePreference,
   UnitSystem,
 } from '../shared/types';
@@ -40,14 +41,16 @@ const RadarView = lazy(() =>
 );
 import { ApiError, fetchForecast, parseLocationFromUrl } from './lib/api';
 import { DONATION_LABEL, DONATION_URL } from './lib/config';
-import { formatRelativeAge } from './lib/format';
+import { formatGeolocationError, formatRelativeAge, isIosDevice } from './lib/format';
 import { isForecastStale } from './lib/freshness';
 import {
+  applyTextSizePreference,
   applyThemePreference,
   hasChosenLocation,
   loadActiveLocation,
   loadLastForecast,
   loadSavedLocations,
+  loadTextSizePreference,
   loadThemePreference,
   loadUnits,
   markLocationChosen,
@@ -67,6 +70,7 @@ export function App() {
   );
   const [units, setUnits] = useState<UnitSystem>(() => loadUnits());
   const [theme, setTheme] = useState<ThemePreference>(() => loadThemePreference());
+  const [textSize, setTextSize] = useState<TextSizePreference>(() => loadTextSizePreference());
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -110,6 +114,10 @@ export function App() {
         const next = loadThemePreference();
         setTheme(next);
         applyThemePreference(next);
+      } else if (e.key === 'publicsky:text-size:v1') {
+        const next = loadTextSizePreference();
+        setTextSize(next);
+        applyTextSizePreference(next);
       }
     };
     window.addEventListener('storage', onStorage);
@@ -123,6 +131,11 @@ export function App() {
   const handleChangeTheme = (next: ThemePreference) => {
     setTheme(next);
     applyThemePreference(next);
+  };
+
+  const handleChangeTextSize = (next: TextSizePreference) => {
+    setTextSize(next);
+    applyTextSizePreference(next);
   };
 
   const handleChangeUnits = (next: UnitSystem) => {
@@ -287,7 +300,7 @@ export function App() {
     setShowFirstVisitGps(false);
   };
 
-  const handleUseCurrentGps = () => {
+  const handleUseCurrentGps = (onSuccess?: () => void) => {
     if (!('geolocation' in navigator)) {
       setGpsError('Geolocation is not supported by this browser.');
       return;
@@ -310,12 +323,13 @@ export function App() {
         setShowFirstVisitGps(false);
         setActiveLocation(loc);
         setGpsLoading(false);
+        onSuccess?.();
       },
       (geoErr) => {
-        setGpsError(geoErr.message || 'Location access denied.');
+        setGpsError(formatGeolocationError(geoErr.code, isIosDevice()));
         setGpsLoading(false);
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 180000 },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 180000 },
     );
   };
 
@@ -333,7 +347,7 @@ export function App() {
     <div className="min-h-dvh flex flex-col">
       {/* Top sticky header */}
       <header
-        className="sticky top-0 z-30 backdrop-blur-md"
+        className="top-nav-safe sticky top-0 z-30 backdrop-blur-md"
         style={{
           backgroundColor: resolvedDark
             ? 'rgba(9, 16, 29, 0.84)'
@@ -503,7 +517,7 @@ export function App() {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={handleUseCurrentGps}
+                        onClick={() => handleUseCurrentGps()}
                         disabled={gpsLoading}
                         className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-opacity hover:opacity-85 disabled:opacity-60"
                         style={{
@@ -545,13 +559,21 @@ export function App() {
                 {gpsError && (
                   <div
                     role="status"
-                    className="rounded-xl px-3.5 py-2 text-xs text-rose-400"
+                    className="flex items-start justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs text-rose-400"
                     style={{
                       backgroundColor: 'rgba(244, 63, 94, 0.12)',
                       border: '1px solid rgba(244, 63, 94, 0.3)',
                     }}
                   >
-                    {gpsError} You can pick any US city or ZIP from the location button above.
+                    <span>{gpsError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setGpsError(null)}
+                      aria-label="Dismiss location message"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
                   </div>
                 )}
 
@@ -595,7 +617,7 @@ export function App() {
 
                 {/* Clean attribution & subtle voluntary support footer */}
                 <footer
-                  className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2 text-[11px]"
+                  className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2 text-2xs"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <span>
@@ -688,7 +710,7 @@ export function App() {
           borderTop: '1px solid var(--border-hairline)',
         }}
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-3">
+        <div className="mx-auto grid min-h-16 max-w-md grid-cols-3 py-1.5">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -697,7 +719,7 @@ export function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors"
+                className="flex flex-col items-center justify-center gap-1 text-2xs font-semibold transition-colors"
                 style={{
                   color: active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
@@ -732,6 +754,8 @@ export function App() {
         theme={theme}
         systemDark={systemDark}
         onChangeTheme={handleChangeTheme}
+        textSize={textSize}
+        onChangeTextSize={handleChangeTextSize}
       />
 
       {forecast && (

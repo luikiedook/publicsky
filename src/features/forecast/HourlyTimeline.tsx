@@ -45,7 +45,7 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
         <div
           role="tablist"
           aria-label="Hourly metric"
-          className="inline-flex rounded-full p-0.5"
+          className="inline-flex flex-wrap rounded-2xl p-0.5"
           style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
         >
           {METRICS.map((m) => {
@@ -108,13 +108,13 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
           return (
             <div
               key={h.time}
-              className="flex w-14 shrink-0 flex-col items-center rounded-xl px-1.5 py-2.5 text-center"
+              className="flex min-w-[4.15rem] shrink-0 flex-col items-center rounded-xl px-1.5 py-2.5 text-center"
               style={{
                 backgroundColor: idx === 0 ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
               }}
             >
               <span
-                className="text-[11px] font-medium tabular-nums"
+                className="text-2xs font-medium tabular-nums"
                 style={{ color: idx === 0 ? 'var(--accent)' : 'var(--text-secondary)' }}
               >
                 {formatHourLabel(h.time, idx)}
@@ -136,7 +136,7 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
 
               <span className="mt-2 text-xs font-semibold tabular-nums">{primaryValue}</span>
               <span
-                className="mt-0.5 h-3.5 text-[10px] tabular-nums"
+                className="mt-0.5 min-h-[1.1rem] text-3xs tabular-nums"
                 style={{
                   color:
                     metric === 'temp' && subValue

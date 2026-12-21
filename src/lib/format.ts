@@ -189,3 +189,28 @@ export function tempToColor(tempF: number): string {
   if (tempF <= 94) return '#fb923c'; // hot orange
   return '#f43f5e'; // extreme heat coral-red
 }
+
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+/**
+ * Produce an actionable, platform-aware geolocation error message.
+ * On iPhone/iPad, points directly to iOS Location Services -> Safari Websites.
+ */
+export function formatGeolocationError(code: number | undefined, isIos: boolean): string {
+  if (code === 1) {
+    return isIos
+      ? 'Location access is off. On iPhone, go to Settings → Privacy & Security → Location Services → Safari Websites → While Using the App (or tap aA → Website Settings → Location in Safari).'
+      : 'Location access was denied. Enable location permissions in your browser settings to use GPS.';
+  }
+  if (code === 3) {
+    return 'Location request timed out. Try again or pick any US city or ZIP.';
+  }
+  return 'Could not determine your current location right now. Try again or search by US city or ZIP.';
+}

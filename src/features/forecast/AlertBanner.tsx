@@ -102,7 +102,7 @@ export function AlertBanner({ alerts }: AlertBannerProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold leading-tight">{alert.event}</span>
                       <span
-                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                        className="rounded-full px-2 py-0.5 text-3xs font-semibold uppercase tracking-wide"
                         style={{
                           backgroundColor: colors.border,
                           color: 'var(--text-primary)',
@@ -146,7 +146,7 @@ export function AlertBanner({ alerts }: AlertBannerProps) {
             <button
               type="button"
               onClick={handleRestoreAlerts}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-2xs font-medium transition-opacity hover:opacity-85"
               style={{
                 backgroundColor: 'var(--bg-surface-subtle)',
                 border: '1px solid var(--border-hairline)',
@@ -181,7 +181,7 @@ export function AlertBanner({ alerts }: AlertBannerProps) {
                 className="rounded-xl p-3.5 text-xs leading-relaxed"
                 style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
               >
-                <div className="mb-1 font-semibold uppercase tracking-wide text-[11px]">
+                <div className="mb-1 font-semibold uppercase tracking-wide text-2xs">
                   Recommended Action
                 </div>
                 <p className="whitespace-pre-line">{selected.instruction}</p>

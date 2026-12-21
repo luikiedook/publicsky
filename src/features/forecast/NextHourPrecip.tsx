@@ -81,7 +81,7 @@ export function NextHourPrecip({ nextHour, units }: NextHourPrecipProps) {
         </div>
 
         <div
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums shrink-0"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-2xs font-medium tabular-nums shrink-0"
           style={{
             backgroundColor: 'var(--bg-surface-subtle)',
             color: 'var(--text-secondary)',
@@ -140,7 +140,7 @@ export function NextHourPrecip({ nextHour, units }: NextHourPrecipProps) {
                     x={padLeft - 6}
                     y={y + 3}
                     textAnchor="end"
-                    fontSize="10"
+                    style={{ fontSize: 'calc(10px * var(--font-scale-display))' }}
                     fill="var(--text-muted)"
                   >
                     {g.label}
@@ -176,7 +176,7 @@ export function NextHourPrecip({ nextHour, units }: NextHourPrecipProps) {
                   x={x}
                   y={height - 6}
                   textAnchor={idx === 0 ? 'start' : idx === lineCoords.length - 1 ? 'end' : 'middle'}
-                  fontSize="10.5"
+                  style={{ fontSize: 'calc(10.5px * var(--font-scale-display))' }}
                   fill="var(--text-secondary)"
                   className="tabular-nums"
                 >
@@ -188,7 +188,7 @@ export function NextHourPrecip({ nextHour, units }: NextHourPrecipProps) {
 
           {peakPoint && peakPoint.precipRateMmHr > 0 && (
             <div
-              className="mt-1 flex items-center justify-between text-[11px] tabular-nums"
+              className="mt-1 flex flex-wrap items-center justify-between gap-1 text-2xs tabular-nums"
               style={{ color: 'var(--text-secondary)' }}
             >
               <span>Peak rate: {formatPrecipRate(peakPoint.precipRateMmHr, units)}</span>

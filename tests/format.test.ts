@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatElapsedSinceDate,
+  formatGeolocationError,
   formatPrecipDelta,
   formatTempDelta,
   formatWindDelta,
@@ -36,5 +37,12 @@ describe('src/lib/format Time Machine delta helpers', () => {
     expect(formatElapsedSinceDate('2025-12-21', '2026-12-21')).toBe('1 year ago');
     expect(formatElapsedSinceDate('1995-07-13', '2026-12-21')).toBe('31 years, 5 months ago');
     expect(formatElapsedSinceDate('2026-09-10', '2026-12-21')).toBe('3 months, 11 days ago');
+  });
+
+  it('returns iPhone-specific and generic guidance on geolocation errors', () => {
+    expect(formatGeolocationError(1, true)).toContain('Safari Websites');
+    expect(formatGeolocationError(1, false)).toContain('browser settings');
+    expect(formatGeolocationError(3, true)).toContain('timed out');
+    expect(formatGeolocationError(2, false)).toContain('city or ZIP');
   });
 });

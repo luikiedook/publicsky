@@ -27,6 +27,7 @@ export type PrecipIntensity = 'none' | 'drizzle' | 'light' | 'moderate' | 'heavy
 export type PrecipType = 'none' | 'rain' | 'snow' | 'mix';
 export type UnitSystem = 'imperial' | 'metric';
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type TextSizePreference = 'default' | 'large' | 'xlarge';
 export type RadarPaletteId = 'darksky' | 'universal-blue' | 'classic' | 'nexrad';
 
 export interface RadarManifestFrame {

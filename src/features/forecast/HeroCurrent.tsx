@@ -113,7 +113,7 @@ export function HeroCurrent({ forecast, units, onOpenModelCompare }: HeroCurrent
 
       {/* Key atmospheric metrics grid */}
       <dl
-        className="mt-5 grid grid-cols-3 gap-2.5 pt-4 sm:grid-cols-6"
+        className="mt-5 grid grid-cols-2 gap-2.5 pt-4 min-[400px]:grid-cols-3 sm:grid-cols-6"
         style={{ borderTop: '1px solid var(--border-hairline)' }}
       >
         <MetricTile
@@ -166,7 +166,7 @@ function MetricTile({
       style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
     >
       <dt
-        className="flex items-center gap-1 text-[11px] font-medium"
+        className="flex items-center gap-1 text-2xs font-medium"
         style={{ color: 'var(--text-secondary)' }}
       >
         {icon}

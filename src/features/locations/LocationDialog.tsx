@@ -21,7 +21,7 @@ interface LocationDialogProps {
   onSelectLocation: (loc: SavedLocation) => void;
   onAddSavedLocation: (loc: SavedLocation) => void;
   onRemoveSavedLocation: (id: string) => void;
-  onUseCurrentGps: () => void;
+  onUseCurrentGps: (onSuccess?: () => void) => void;
   gpsLoading: boolean;
   gpsError: string | null;
 }
@@ -126,8 +126,7 @@ export function LocationDialog({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search US city or ZIP (e.g. Denver, 60611, Anchorage)…"
             aria-label="Search US city or ZIP code"
-            autoFocus
-            className="w-full rounded-xl py-2.5 pl-10 pr-9 text-sm"
+            className="w-full rounded-xl py-2.5 pl-10 pr-9 text-base"
             style={{
               backgroundColor: 'var(--bg-surface-subtle)',
               border: '1px solid var(--border-hairline)',
@@ -180,10 +179,7 @@ export function LocationDialog({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => {
-              onUseCurrentGps();
-              onClose();
-            }}
+            onClick={() => onUseCurrentGps(onClose)}
             disabled={gpsLoading}
             className="flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
             style={{

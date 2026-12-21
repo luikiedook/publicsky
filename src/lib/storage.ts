@@ -2,6 +2,7 @@ import type {
   ForecastResponse,
   RadarPaletteId,
   SavedLocation,
+  TextSizePreference,
   ThemePreference,
   UnitSystem,
 } from '../../shared/types';
@@ -12,6 +13,7 @@ const KEYS = {
   locationChosen: 'publicsky:location-chosen:v1',
   units: 'publicsky:units:v1',
   theme: 'color-scheme', // Matches index.html inline FOUC-prevention script
+  textSize: 'publicsky:text-size:v1', // Matches index.html inline FOUC-prevention script
   lastForecastPrefix: 'publicsky:last-forecast:',
   radarPalette: 'publicsky:radar-palette:v1',
   radarClouds: 'publicsky:radar-clouds:v1',
@@ -205,5 +207,34 @@ export function saveDismissedAlertIds(ids: string[]): void {
     localStorage.setItem(KEYS.dismissedAlerts, JSON.stringify(ids.slice(0, 50)));
   } catch {
     // ignore
+  }
+}
+
+export function loadTextSizePreference(): TextSizePreference {
+  try {
+    const raw = localStorage.getItem(KEYS.textSize);
+    if (raw === 'large' || raw === 'xlarge') return raw;
+  } catch {
+    // ignore
+  }
+  return 'default';
+}
+
+export function applyTextSizePreference(pref: TextSizePreference): void {
+  if (typeof document !== 'undefined') {
+    if (pref === 'default') {
+      delete document.documentElement.dataset.textSize;
+    } else {
+      document.documentElement.dataset.textSize = pref;
+    }
+  }
+  try {
+    if (pref === 'default') {
+      localStorage.removeItem(KEYS.textSize);
+    } else {
+      localStorage.setItem(KEYS.textSize, pref);
+    }
+  } catch {
+    // ignore storage errors; attribute is still applied to DOM
   }
 }

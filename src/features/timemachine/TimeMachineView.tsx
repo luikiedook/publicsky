@@ -151,7 +151,7 @@ export function TimeMachineView({
                 onChange={(e) => {
                   if (e.target.value) setSelectedDate(e.target.value);
                 }}
-                className="rounded-xl py-2 pl-9 pr-3 text-sm font-medium tabular-nums"
+                className="rounded-xl py-2 pl-9 pr-3 text-base font-medium tabular-nums"
                 style={{
                   backgroundColor: 'var(--bg-surface-subtle)',
                   border: '1px solid var(--border-hairline)',
@@ -236,7 +236,7 @@ export function TimeMachineView({
               <div className="flex flex-wrap items-center gap-1.5">
                 {elapsedLabel && (
                   <span
-                    className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                    className="rounded-full px-2.5 py-1 text-2xs font-semibold"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
                       color: 'var(--accent)',
@@ -246,7 +246,7 @@ export function TimeMachineView({
                   </span>
                 )}
                 <span
-                  className="rounded-full px-2.5 py-1 text-[11px] font-medium"
+                  className="rounded-full px-2.5 py-1 text-2xs font-medium"
                   style={{
                     backgroundColor: 'var(--bg-surface-subtle)',
                     color: 'var(--text-secondary)',
@@ -306,7 +306,7 @@ export function TimeMachineView({
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-sm font-semibold">24-Hour Breakdown</h3>
               {validCurrentHour !== null && (
-                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <span className="text-2xs" style={{ color: 'var(--text-muted)' }}>
                   Highlighted = same hour as now
                 </span>
               )}
@@ -318,7 +318,7 @@ export function TimeMachineView({
                 return (
                   <div
                     key={h.time}
-                    className="flex w-16 shrink-0 flex-col items-center rounded-xl px-2 py-2.5 text-center"
+                    className="flex min-w-[4.5rem] shrink-0 flex-col items-center rounded-xl px-2 py-2.5 text-center"
                     style={{
                       backgroundColor: isSameHour
                         ? 'var(--accent-soft)'
@@ -327,7 +327,7 @@ export function TimeMachineView({
                     }}
                   >
                     <span
-                      className="text-[11px] font-medium tabular-nums"
+                      className="text-2xs font-medium tabular-nums"
                       style={{ color: isSameHour ? 'var(--accent)' : 'var(--text-secondary)' }}
                     >
                       {formatHourLabel(h.time, 1)}
@@ -336,11 +336,11 @@ export function TimeMachineView({
                     <span className="text-xs font-semibold tabular-nums">
                       {formatTemp(h.tempF, units)}
                     </span>
-                    <span className="mt-0.5 text-[10px] tabular-nums text-sky-400">
+                    <span className="mt-0.5 text-3xs tabular-nums text-sky-400">
                       {h.precipIn >= 0.01 ? formatPrecipAmount(h.precipIn, units) : '—'}
                     </span>
                     <span
-                      className="mt-0.5 text-[10px] tabular-nums"
+                      className="mt-0.5 text-3xs tabular-nums"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {formatWind(h.windSpeedMph, units)}
@@ -384,7 +384,7 @@ function DeltaComparisonCard({
         <h3 className="text-sm font-semibold tracking-tight">
           Today vs. {history.date}
         </h3>
-        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+        <span className="text-2xs" style={{ color: 'var(--text-muted)' }}>
           Positive = higher today than on {history.date}
         </span>
       </div>
@@ -503,17 +503,17 @@ function DeltaTile({
       className="rounded-xl px-3 py-2.5"
       style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
     >
-      <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+      <div className="text-2xs font-medium" style={{ color: 'var(--text-secondary)' }}>
         {label}
       </div>
       <div className="mt-1 flex items-center gap-1 tabular-nums" style={{ color: accentColor }}>
         <Icon size={15} className="shrink-0" aria-hidden="true" />
         <span className="text-base font-bold leading-none">{deltaText}</span>
       </div>
-      <div className="mt-1 text-[11px] font-medium" style={{ color: 'var(--text-primary)' }}>
+      <div className="mt-1 text-2xs font-medium" style={{ color: 'var(--text-primary)' }}>
         {qualifier}
       </div>
-      <div className="mt-0.5 text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+      <div className="mt-0.5 text-3xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
         {comparison}
       </div>
     </div>
@@ -535,7 +535,7 @@ function SummaryChip({
       style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
     >
       <dt
-        className="flex items-center gap-1 text-[11px]"
+        className="flex items-center gap-1 text-2xs"
         style={{ color: 'var(--text-secondary)' }}
       >
         {icon}
@@ -593,7 +593,7 @@ function HistoryHourlyChart({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Temperature &amp; Precipitation Timeline</h3>
         <div
-          className="flex flex-wrap items-center gap-3 text-[11px]"
+          className="flex flex-wrap items-center gap-3 text-2xs"
           style={{ color: 'var(--text-secondary)' }}
         >
           <span className="inline-flex items-center gap-1">
@@ -636,7 +636,7 @@ function HistoryHourlyChart({
                 x={padL - 6}
                 y={y + 3.5}
                 textAnchor="end"
-                fontSize="10"
+                style={{ fontSize: 'calc(10px * var(--font-scale-display))' }}
                 fill="var(--text-muted)"
                 className="tabular-nums"
               >
@@ -726,7 +726,7 @@ function HistoryHourlyChart({
               x={xFor(idx)}
               y={h - 6}
               textAnchor={idx === 0 ? 'start' : idx === 23 ? 'end' : 'middle'}
-              fontSize="10"
+              style={{ fontSize: 'calc(10px * var(--font-scale-display))' }}
               fill="var(--text-secondary)"
               className="tabular-nums"
             >

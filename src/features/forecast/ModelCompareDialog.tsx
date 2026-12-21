@@ -65,7 +65,7 @@ export function ModelCompareDialog({
           >
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold">Next 24h Temperature Spread</span>
-              <div className="flex flex-wrap gap-2.5 text-[11px]">
+              <div className="flex flex-wrap gap-2.5 text-2xs">
                 {activeModels.map((m) => (
                   <span key={m.id} className="inline-flex items-center gap-1">
                     <span
@@ -101,7 +101,7 @@ export function ModelCompareDialog({
                       x={padL - 6}
                       y={y + 3.5}
                       textAnchor="end"
-                      fontSize="10"
+                      style={{ fontSize: 'calc(10px * var(--font-scale-display))' }}
                       fill="var(--text-muted)"
                       className="tabular-nums"
                     >
@@ -144,7 +144,7 @@ export function ModelCompareDialog({
                     x={x}
                     y={h - 6}
                     textAnchor={hr === 0 ? 'start' : hr === 23 ? 'end' : 'middle'}
-                    fontSize="10"
+                    style={{ fontSize: 'calc(10px * var(--font-scale-display))' }}
                     fill="var(--text-muted)"
                     className="tabular-nums"
                   >
@@ -184,7 +184,7 @@ export function ModelCompareDialog({
                       />
                       <div>
                         <div className="font-semibold">{m.name}</div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        <div className="text-2xs" style={{ color: 'var(--text-muted)' }}>
                           {m.subtitle}
                         </div>
                       </div>

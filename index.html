@@ -7,6 +7,10 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="color-scheme" content="light dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PublicSky" />
     <script>
       try {
         const stored = localStorage.getItem('color-scheme');
@@ -14,6 +18,10 @@
           document
             .querySelector('meta[name="color-scheme"]')
             ?.setAttribute('content', stored);
+        }
+        const textSize = localStorage.getItem('publicsky:text-size:v1');
+        if (textSize === 'large' || textSize === 'xlarge') {
+          document.documentElement.dataset.textSize = textSize;
         }
       } catch {}
     </script>

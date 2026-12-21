@@ -397,14 +397,14 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
       <div className="pointer-events-none absolute left-3 top-3 flex flex-col gap-2">
         <div className="pointer-events-auto inline-flex items-center gap-2 rounded-xl bg-slate-950/80 px-3 py-2 text-xs text-slate-100 backdrop-blur-md shadow-lg">
           <span
-            className="rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wider"
+            className="rounded-md px-1.5 py-0.5 text-3xs font-bold tracking-wider"
             style={{ backgroundColor: kindBadge.bg, color: kindBadge.color }}
           >
             {kindBadge.text}
           </span>
           <span className="font-semibold tabular-nums">{currentFrame.label}</span>
           {currentFrame.offsetMinutes !== 0 && (
-            <span className="text-[11px] tabular-nums text-slate-400">
+            <span className="text-2xs tabular-nums text-slate-400">
               ({currentFrame.offsetMinutes > 0 ? `+${currentFrame.offsetMinutes}m` : `${currentFrame.offsetMinutes}m`})
             </span>
           )}
@@ -414,7 +414,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
         </div>
 
         {/* Dynamic intensity legend matching active color scheme */}
-        <div className="pointer-events-auto rounded-xl bg-slate-950/75 px-3 py-2 text-[10px] text-slate-200 backdrop-blur-md">
+        <div className="pointer-events-auto rounded-xl bg-slate-950/75 px-3 py-2 text-3xs text-slate-200 backdrop-blur-md">
           <div className="flex items-center gap-2">
             <span className="text-slate-400">Light</span>
             <span
@@ -425,7 +425,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
             <span className="text-slate-400">Heavy</span>
           </div>
           {isLibreWxr ? (
-            <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-300">
+            <div className="mt-1 flex items-center gap-3 text-3xs text-slate-300">
               <span>{activePalette.label}</span>
               <span className="inline-flex items-center gap-1 text-slate-400">
                 <span className="h-2 w-2 rounded-full bg-sky-200" /> Snow/Mix
@@ -437,7 +437,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
               )}
             </div>
           ) : (
-            <div className="mt-1 text-[10px] text-slate-400">Official NOAA MRMS</div>
+            <div className="mt-1 text-3xs text-slate-400">Official NOAA MRMS</div>
           )}
         </div>
       </div>
@@ -503,7 +503,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
               <div
                 role="menu"
                 aria-label="Radar color palettes"
-                className="absolute right-11 top-0 z-20 flex w-36 flex-col gap-1 rounded-xl bg-slate-950/92 p-1.5 text-xs text-slate-100 backdrop-blur-md shadow-xl border border-slate-700/60"
+                className="absolute right-11 top-0 z-20 flex min-w-[9.5rem] flex-col gap-1 rounded-xl bg-slate-950/92 p-1.5 text-xs text-slate-100 backdrop-blur-md shadow-xl border border-slate-700/60"
               >
                 {RADAR_PALETTES.map((opt) => {
                   const active = opt.id === palette;
@@ -577,7 +577,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
                     className="ps-range relative z-10 w-full"
                   />
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[10px] font-medium tabular-nums text-slate-400">
+                <div className="mt-1 flex items-center justify-between text-3xs font-medium tabular-nums text-slate-400">
                   <span>{firstOffsetMin < 0 ? `${firstOffsetMin}m Past` : 'Past'}</span>
                   <button
                     type="button"
@@ -606,7 +606,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
                 {SPEEDS[speedIdx].label}
               </button>
             </div>
-            <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-3xs text-slate-400">
               <span>
                 {isLibreWxr ? 'Smooth radar via LibreWXR · NOAA MRMS' : 'NOAA OpenGeo MRMS'}
               </span>
@@ -619,7 +619,7 @@ export function RadarView({ forecast, resolvedDark }: RadarViewProps) {
           <div className="flex items-center justify-between gap-3 text-xs">
             <div>
               <span className="font-semibold text-sky-300">Live NOAA MRMS Radar</span>
-              <p className="mt-0.5 text-[11px] text-slate-300">
+              <p className="mt-0.5 text-2xs text-slate-300">
                 Real-time quality-controlled US radar mosaic.
               </p>
             </div>

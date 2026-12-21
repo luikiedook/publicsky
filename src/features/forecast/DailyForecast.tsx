@@ -33,7 +33,7 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
         <h2 id="weekly-heading" className="text-sm font-semibold tracking-tight">
           7-Day Forecast
         </h2>
-        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+        <span className="text-2xs" style={{ color: 'var(--text-muted)' }}>
           Tap any day for hourly details
         </span>
       </div>
@@ -61,28 +61,28 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                   aria-hidden="true"
                 />
 
-                <span className="w-12 shrink-0 text-sm font-medium">
+                <span className="min-w-[3.4rem] shrink-0 text-sm font-medium">
                   {formatDayName(day.date, idx)}
                 </span>
 
-                <div className="flex w-14 shrink-0 items-center gap-1.5">
-                  <WeatherIcon icon={day.icon} size={20} />
+                <div className="flex min-w-[3.75rem] shrink-0 items-center gap-1.5">
+                  <WeatherIcon icon={day.icon} size={20} className="shrink-0" />
                   {day.precipProb >= 15 && (
-                    <span className="text-[11px] font-semibold tabular-nums text-sky-400">
+                    <span className="text-2xs font-semibold tabular-nums text-sky-400">
                       {day.precipProb}%
                     </span>
                   )}
                 </div>
 
                 <span
-                  className="w-8 shrink-0 text-right text-sm tabular-nums"
+                  className="min-w-[2.5rem] shrink-0 text-right text-sm tabular-nums"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {formatTemp(day.tempLowF, units)}
                 </span>
 
                 {/* Dark Sky proportional temperature bar */}
-                <div className="relative mx-1.5 h-2 flex-1 rounded-full bg-current/10 overflow-hidden">
+                <div className="relative mx-1.5 h-2 flex-1 min-w-[2.25rem] rounded-full bg-current/10 overflow-hidden">
                   <div
                     className="absolute top-0 h-full rounded-full"
                     style={{
@@ -93,7 +93,7 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                   />
                 </div>
 
-                <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums">
+                <span className="min-w-[2.5rem] shrink-0 text-right text-sm font-semibold tabular-nums">
                   {formatTemp(day.tempHighF, units)}
                 </span>
               </summary>
@@ -106,7 +106,7 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                   {day.summary}
                 </p>
 
-                <div className="mt-3 flex flex-wrap gap-2 text-[11px] tabular-nums">
+                <div className="mt-3 flex flex-wrap gap-2 text-2xs tabular-nums">
                   <span
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
                     style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
@@ -156,11 +156,11 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                       .map((h) => (
                         <div
                           key={h.time}
-                          className="flex w-12 shrink-0 flex-col items-center rounded-lg py-1.5 text-center"
+                          className="flex min-w-[3.5rem] shrink-0 flex-col items-center rounded-lg px-1.5 py-1.5 text-center"
                           style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
                         >
                           <span
-                            className="text-[10px] tabular-nums"
+                            className="text-3xs tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {formatHourLabel(h.time, 1)}
@@ -170,7 +170,7 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                             {formatTemp(h.tempF, units)}
                           </span>
                           {h.precipProb >= 15 && (
-                            <span className="text-[9px] tabular-nums text-sky-400">
+                            <span className="text-3xs tabular-nums text-sky-400">
                               {h.precipProb}%
                             </span>
                           )}
