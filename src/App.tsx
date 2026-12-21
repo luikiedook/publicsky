@@ -1,0 +1,656 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import {
+  CloudSun,
+  History,
+  Loader2,
+  MapPin,
+  Navigation,
+  Radar,
+  RefreshCw,
+  Settings,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type {
+  ForecastResponse,
+  SavedLocation,
+  ThemePreference,
+  UnitSystem,
+} from '../shared/types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { AlertBanner } from './features/forecast/AlertBanner';
+import { DailyForecast } from './features/forecast/DailyForecast';
+import { HeroCurrent } from './features/forecast/HeroCurrent';
+import { HourlyTimeline } from './features/forecast/HourlyTimeline';
+import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
+import { NextHourPrecip } from './features/forecast/NextHourPrecip';
+import { LocationDialog } from './features/locations/LocationDialog';
+import { SettingsDialog } from './features/settings/SettingsDialog';
+import { TimeMachineView } from './features/timemachine/TimeMachineView';
+
+const RadarPreviewCard = lazy(() =>
+  import('./features/forecast/RadarPreviewCard').then((m) => ({
+    default: m.RadarPreviewCard,
+  })),
+);
+const RadarView = lazy(() =>
+  import('./features/radar/RadarView').then((m) => ({
+    default: m.RadarView,
+  })),
+);
+import { ApiError, fetchForecast, parseLocationFromUrl } from './lib/api';
+import { DONATION_LABEL, DONATION_URL } from './lib/config';
+import { formatRelativeAge } from './lib/format';
+import {
+  applyThemePreference,
+  hasChosenLocation,
+  loadActiveLocation,
+  loadLastForecast,
+  loadSavedLocations,
+  loadThemePreference,
+  loadUnits,
+  markLocationChosen,
+  saveActiveLocation,
+  saveLastForecast,
+  saveSavedLocations,
+  saveUnits,
+} from './lib/storage';
+
+type TabId = 'forecast' | 'radar' | 'timemachine';
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('forecast');
+  const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(() => loadSavedLocations());
+  const [activeLocation, setActiveLocation] = useState<SavedLocation>(
+    () => parseLocationFromUrl() ?? loadActiveLocation(),
+  );
+  const [units, setUnits] = useState<UnitSystem>(() => loadUnits());
+  const [theme, setTheme] = useState<ThemePreference>(() => loadThemePreference());
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true,
+  );
+
+  const [forecast, setForecast] = useState<ForecastResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [locationDialogOpen, setLocationDialogOpen] = useState(false);
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [modelDialogOpen, setModelDialogOpen] = useState(false);
+
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [showFirstVisitGps, setShowFirstVisitGps] = useState<boolean>(
+    () => !parseLocationFromUrl() && !hasChosenLocation(),
+  );
+
+  const resolvedDark = theme === 'dark' || (theme === 'system' && systemDark);
+
+  // Track OS color scheme changes & cross-tab storage sync (Modern Web Guidance)
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onMqChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onMqChange);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'color-scheme') {
+        const next = loadThemePreference();
+        setTheme(next);
+        applyThemePreference(next);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+      mq.removeEventListener('change', onMqChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const handleChangeTheme = (next: ThemePreference) => {
+    setTheme(next);
+    applyThemePreference(next);
+  };
+
+  const handleChangeUnits = (next: UnitSystem) => {
+    setUnits(next);
+    saveUnits(next);
+  };
+
+  const loadWeather = useCallback(
+    async (loc: SavedLocation, opts?: { nocache?: boolean; signal?: AbortSignal }) => {
+      const label = loc.state ? `${loc.name}, ${loc.state}` : loc.name;
+      if (opts?.nocache) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      setOfflineCachedAt(null);
+
+      try {
+        const data = await fetchForecast(loc.lat, loc.lon, label, opts);
+        setForecast(data);
+        saveLastForecast(loc.id, data);
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+
+        // If offline or upstream hiccup, show last cached forecast cleanly
+        const cached = loadLastForecast(loc.id);
+        if (cached && !(err instanceof ApiError && err.code === 'OUTSIDE_US')) {
+          setForecast(cached.data);
+          setOfflineCachedAt(cached.savedAt);
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load weather forecast.');
+        }
+      } finally {
+        if (!opts?.signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [],
+  );
+
+  // Load forecast whenever active location changes & keep URL synced
+  useEffect(() => {
+    const controller = new AbortController();
+    saveActiveLocation(activeLocation);
+
+    const url = new URL(window.location.href);
+    url.searchParams.set('lat', activeLocation.lat.toFixed(4));
+    url.searchParams.set('lon', activeLocation.lon.toFixed(4));
+    url.searchParams.set(
+      'name',
+      activeLocation.state ? `${activeLocation.name}, ${activeLocation.state}` : activeLocation.name,
+    );
+    window.history.replaceState({}, '', url.toString());
+
+    void loadWeather(activeLocation, { signal: controller.signal });
+    return () => controller.abort();
+  }, [activeLocation, loadWeather]);
+
+  const handleAddSavedLocation = (loc: SavedLocation) => {
+    setSavedLocations((prev) => {
+      const exists = prev.some(
+        (p) => Math.abs(p.lat - loc.lat) < 0.01 && Math.abs(p.lon - loc.lon) < 0.01,
+      );
+      if (exists) return prev;
+      const next = [loc, ...prev].slice(0, 12);
+      saveSavedLocations(next);
+      return next;
+    });
+  };
+
+  const handleRemoveSavedLocation = (id: string) => {
+    setSavedLocations((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      saveSavedLocations(next);
+      return next;
+    });
+  };
+
+  const handleSelectLocation = (loc: SavedLocation) => {
+    markLocationChosen();
+    setShowFirstVisitGps(false);
+    setActiveLocation(loc);
+  };
+
+  const handleDismissFirstVisitGps = () => {
+    markLocationChosen();
+    setShowFirstVisitGps(false);
+  };
+
+  const handleUseCurrentGps = () => {
+    if (!('geolocation' in navigator)) {
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
+    }
+    setGpsLoading(true);
+    setGpsError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(4));
+        const lon = Number(pos.coords.longitude.toFixed(4));
+        const loc: SavedLocation = {
+          id: `gps-${lat}-${lon}`,
+          name: 'Current Location',
+          state: null,
+          lat,
+          lon,
+          isCurrentLocation: true,
+        };
+        markLocationChosen();
+        setShowFirstVisitGps(false);
+        setActiveLocation(loc);
+        setGpsLoading(false);
+      },
+      (geoErr) => {
+        setGpsError(geoErr.message || 'Location access denied.');
+        setGpsLoading(false);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 180000 },
+    );
+  };
+
+  const locationDisplayName =
+    forecast?.location.name ||
+    (activeLocation.state ? `${activeLocation.name}, ${activeLocation.state}` : activeLocation.name);
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+    { id: 'forecast', label: 'Forecast', icon: <CloudSun size={19} aria-hidden="true" /> },
+    { id: 'radar', label: 'Radar', icon: <Radar size={19} aria-hidden="true" /> },
+    { id: 'timemachine', label: 'Time Machine', icon: <History size={19} aria-hidden="true" /> },
+  ];
+
+  return (
+    <div className="min-h-dvh flex flex-col">
+      {/* Top sticky header */}
+      <header
+        className="sticky top-0 z-30 backdrop-blur-md"
+        style={{
+          backgroundColor: resolvedDark
+            ? 'rgba(9, 16, 29, 0.84)'
+            : 'rgba(243, 246, 251, 0.86)',
+          borderBottom: '1px solid var(--border-hairline)',
+        }}
+      >
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 sm:px-5">
+          {/* Brand + Location button */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/icon.svg"
+              alt=""
+              width={26}
+              height={26}
+              className="rounded-md shrink-0"
+            />
+            <button
+              type="button"
+              onClick={() => setLocationDialogOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors hover:opacity-85 min-w-0"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+              }}
+              aria-label={`Change location, currently ${locationDisplayName}`}
+            >
+              <MapPin size={14} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[11rem] sm:max-w-[16rem]">{locationDisplayName}</span>
+            </button>
+          </div>
+
+          {/* Desktop inline tabs */}
+          <nav aria-label="Primary navigation" className="hidden items-center gap-1 sm:flex">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Header controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadWeather(activeLocation, { nocache: true })}
+              disabled={refreshing || loading}
+              aria-label="Refresh weather forecast"
+              title="Refresh forecast"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RefreshCw
+                size={15}
+                className={refreshing ? 'animate-spin' : ''}
+                aria-hidden="true"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsDialogOpen(true)}
+              aria-label="Open settings and attribution"
+              title="Settings &amp; About"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Settings size={15} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main viewport */}
+      <main className="mx-auto w-full max-w-4xl flex-1 px-3 py-4 pb-safe-nav sm:px-5 sm:py-5 sm:pb-8">
+        {offlineCachedAt && (
+          <div
+            role="status"
+            className="mb-3 flex items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
+            style={{
+              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.35)',
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <WifiOff size={14} className="text-amber-400" aria-hidden="true" />
+              Offline — showing cached forecast from {formatRelativeAge(offlineCachedAt)}
+            </span>
+          </div>
+        )}
+
+        {loading && !forecast ? (
+          <div className="ps-card flex flex-col items-center justify-center gap-3 p-14 text-center">
+            <Loader2 size={26} className="animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+            <p className="text-sm font-medium">Fetching NOAA/NWS, HRRR &amp; NEXRAD data…</p>
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {locationDisplayName}
+            </p>
+          </div>
+        ) : error && !forecast ? (
+          <div className="ps-card p-8 text-center">
+            <p className="text-base font-semibold">{error}</p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => void loadWeather(activeLocation, { nocache: true })}
+                className="rounded-xl px-4 py-2 text-xs font-semibold"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                Try Again
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocationDialogOpen(true)}
+                className="rounded-xl px-4 py-2 text-xs font-semibold"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Choose a US Location
+              </button>
+            </div>
+          </div>
+        ) : forecast ? (
+          <>
+            {activeTab === 'forecast' && (
+              <div className="space-y-4">
+                {showFirstVisitGps && (
+                  <div
+                    role="region"
+                    aria-label="Set your local weather"
+                    className="ps-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Navigation
+                        size={15}
+                        style={{ color: 'var(--accent)' }}
+                        className="shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        Showing <strong style={{ color: 'var(--text-primary)' }}>{locationDisplayName}</strong> by default. Want your local forecast?
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleUseCurrentGps}
+                        disabled={gpsLoading}
+                        className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-opacity hover:opacity-85 disabled:opacity-60"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        {gpsLoading ? (
+                          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Navigation size={12} aria-hidden="true" />
+                        )}
+                        <span>Use my location</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocationDialogOpen(true)}
+                        className="rounded-full px-2.5 py-1 font-medium transition-opacity hover:opacity-80"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-subtle)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        Search
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDismissFirstVisitGps}
+                        aria-label="Dismiss location prompt"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:opacity-80"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {gpsError && (
+                  <div
+                    role="status"
+                    className="rounded-xl px-3.5 py-2 text-xs text-rose-400"
+                    style={{
+                      backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                    }}
+                  >
+                    {gpsError} You can pick any US city or ZIP from the location button above.
+                  </div>
+                )}
+
+                <AlertBanner alerts={forecast.alerts} />
+
+                <HeroCurrent
+                  forecast={forecast}
+                  units={units}
+                  onOpenModelCompare={() => setModelDialogOpen(true)}
+                />
+
+                <NextHourPrecip nextHour={forecast.nextHour} units={units} />
+
+                <ErrorBoundary
+                  compact
+                  resetKey={`${activeLocation.id}-${resolvedDark}`}
+                  fallbackTitle="Live radar preview unavailable"
+                  fallbackMessage="Your browser may have WebGL disabled. Forecast, hourly, and Time Machine data continue to work normally."
+                >
+                  <Suspense
+                    fallback={
+                      <div
+                        className="ps-card flex h-44 items-center justify-center text-xs sm:h-52"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        Loading live radar preview…
+                      </div>
+                    }
+                  >
+                    <RadarPreviewCard
+                      forecast={forecast}
+                      resolvedDark={resolvedDark}
+                      onOpenFullRadar={() => setActiveTab('radar')}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+
+                <HourlyTimeline hourly={forecast.hourly} units={units} />
+
+                <DailyForecast daily={forecast.daily} units={units} />
+
+                {/* Clean attribution & subtle voluntary support footer */}
+                <footer
+                  className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2 text-[11px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>
+                    PublicSky · Data: NOAA/NWS,{' '}
+                    <a
+                      href="https://open-meteo.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:opacity-80"
+                    >
+                      Open-Meteo (CC BY 4.0)
+                    </a>
+                    , IEM NEXRAD/HRRR · Updated {formatRelativeAge(forecast.fetchedAt)}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {DONATION_URL && (
+                      <a
+                        href={DONATION_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {DONATION_LABEL}
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSettingsDialogOpen(true)}
+                      className="underline hover:opacity-80"
+                    >
+                      About &amp; Attributions
+                    </button>
+                  </div>
+                </footer>
+              </div>
+            )}
+
+            {activeTab === 'radar' && (
+              <ErrorBoundary
+                resetKey={`radar-${activeLocation.id}-${resolvedDark}`}
+                fallbackTitle="Interactive radar could not initialize"
+                fallbackMessage="MapLibre GL requires WebGL support in your browser. Try enabling hardware acceleration or refreshing the page."
+              >
+                <Suspense
+                  fallback={
+                    <div
+                      className="ps-card flex h-96 items-center justify-center gap-2 text-sm"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+                      <span>Loading interactive radar…</span>
+                    </div>
+                  }
+                >
+                  <RadarView forecast={forecast} resolvedDark={resolvedDark} />
+                </Suspense>
+              </ErrorBoundary>
+            )}
+
+            {activeTab === 'timemachine' && (
+              <TimeMachineView
+                location={activeLocation}
+                locationLabel={locationDisplayName}
+                forecast={forecast}
+                units={units}
+              />
+            )}
+          </>
+        ) : null}
+      </main>
+
+      {/* Mobile bottom tab bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="bottom-nav-safe fixed inset-x-0 bottom-0 z-30 backdrop-blur-md sm:hidden"
+        style={{
+          backgroundColor: resolvedDark
+            ? 'rgba(9, 16, 29, 0.92)'
+            : 'rgba(255, 255, 255, 0.92)',
+          borderTop: '1px solid var(--border-hairline)',
+        }}
+      >
+        <div className="mx-auto grid h-16 max-w-md grid-cols-3">
+          {navItems.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors"
+                style={{
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Native <dialog> Modals */}
+      <LocationDialog
+        open={locationDialogOpen}
+        onClose={() => setLocationDialogOpen(false)}
+        activeLocation={activeLocation}
+        savedLocations={savedLocations}
+        onSelectLocation={handleSelectLocation}
+        onAddSavedLocation={handleAddSavedLocation}
+        onRemoveSavedLocation={handleRemoveSavedLocation}
+        onUseCurrentGps={handleUseCurrentGps}
+        gpsLoading={gpsLoading}
+        gpsError={gpsError}
+      />
+
+      <SettingsDialog
+        open={settingsDialogOpen}
+        onClose={() => setSettingsDialogOpen(false)}
+        units={units}
+        onChangeUnits={handleChangeUnits}
+        theme={theme}
+        systemDark={systemDark}
+        onChangeTheme={handleChangeTheme}
+      />
+
+      {forecast && (
+        <ModelCompareDialog
+          open={modelDialogOpen}
+          onClose={() => setModelDialogOpen(false)}
+          confidence={forecast.confidence}
+          units={units}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

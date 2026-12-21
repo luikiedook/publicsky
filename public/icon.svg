@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14233d" />
+      <stop offset="100%" stop-color="#09111f" />
+    </linearGradient>
+    <linearGradient id="sweep" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.2" />
+    </linearGradient>
+    <linearGradient id="cloud" x1="160" y1="220" x2="360" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="240" r="144" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="6" />
+  <circle cx="256" cy="240" r="96" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="5" />
+  <path d="M256 240 L368 152 A144 144 0 0 0 256 96 Z" fill="url(#sweep)" opacity="0.65" />
+  <circle cx="256" cy="240" r="10" fill="#38bdf8" />
+  <path
+    d="M178 358h168c34 0 60-24 60-54 0-27-20-49-47-53-8-38-42-67-83-67-36 0-67 22-79 54-5-1-10-2-16-2-36 0-65 28-65 62 0 34 27 60 62 60z"
+    fill="url(#cloud)"
+  />
+  <path d="M196 392 l-10 28 M256 392 l-10 28 M316 392 l-10 28" stroke="#38bdf8" stroke-width="14" stroke-linecap="round" />
+</svg>

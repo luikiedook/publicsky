@@ -1,0 +1,253 @@
+@import 'tailwindcss';
+
+:root {
+  /* Light & dark raw tokens */
+  --bg-canvas-light: #f3f6fb;
+  --bg-canvas-dark: #09101d;
+
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #111b2e;
+
+  --bg-surface-subtle-light: #eaf0f8;
+  --bg-surface-subtle-dark: #17243c;
+
+  --border-hairline-light: rgba(15, 23, 42, 0.09);
+  --border-hairline-dark: rgba(148, 163, 184, 0.14);
+
+  --text-primary-light: #0f172a;
+  --text-primary-dark: #f1f5f9;
+
+  --text-secondary-light: #475569;
+  --text-secondary-dark: #94a3b8;
+
+  --text-muted-light: #64748b;
+  --text-muted-dark: #64748b;
+
+  --accent-light: #0284c7;
+  --accent-dark: #38bdf8;
+
+  --accent-soft-light: rgba(2, 132, 199, 0.1);
+  --accent-soft-dark: rgba(56, 189, 248, 0.14);
+
+  --scrollbar-track-light: #e2e8f0;
+  --scrollbar-track-dark: #131f34;
+  --scrollbar-thumb-light: #94a3b8;
+  --scrollbar-thumb-dark: #475569;
+
+  /* Fallback tokens for browsers without light-dark() */
+  --bg-canvas: var(--bg-canvas-light);
+  --bg-surface: var(--bg-surface-light);
+  --bg-surface-subtle: var(--bg-surface-subtle-light);
+  --border-hairline: var(--border-hairline-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --text-muted: var(--text-muted-light);
+  --accent: var(--accent-light);
+  --accent-soft: var(--accent-soft-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --bg-surface-subtle: var(--bg-surface-subtle-dark);
+    --border-hairline: var(--border-hairline-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --text-muted: var(--text-muted-dark);
+    --accent: var(--accent-dark);
+    --accent-soft: var(--accent-soft-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+    --bg-surface-subtle: light-dark(var(--bg-surface-subtle-light), var(--bg-surface-subtle-dark));
+    --border-hairline: light-dark(var(--border-hairline-light), var(--border-hairline-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+  }
+
+  /* Follow system scheme by default; mirror manual <meta name="color-scheme"> override */
+  color-scheme: light dark;
+  accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 1.125rem;
+}
+
+.ps-card-subtle {
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+/* Native <dialog> modal styling following Modern Web Guidance */
+dialog.ps-dialog {
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 1.25rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  width: min(calc(100vw - 1.5rem), 36rem);
+  max-height: min(86dvh, 46rem);
+  margin: auto;
+  box-shadow: 0 24px 64px -16px rgba(2, 6, 23, 0.45);
+}
+
+dialog.ps-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+dialog.ps-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ps-dialog::backdrop {
+  background-color: rgba(2, 6, 23, 0.58);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Native <details> expandable 7-day forecast rows */
+details.ps-day-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+details.ps-day-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.ps-day-details .ps-day-chevron {
+  transition: transform 0.2s ease;
+}
+
+details.ps-day-details[open] .ps-day-chevron {
+  transform: rotate(90deg);
+}
+
+details.ps-day-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.ps-day-details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.ps-day-details::details-content {
+    transition:
+      block-size 0.24s ease,
+      content-visibility 0.24s ease allow-discrete;
+  }
+}
+
+/* Range slider polish for radar scrubber */
+input[type='range'].ps-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].ps-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-hairline);
+}
+
+input[type='range'].ps-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  margin-top: -6px;
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.35);
+}
+
+input[type='range'].ps-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-hairline);
+}
+
+input[type='range'].ps-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.35);
+}
+
+/* Safe area bottom padding for Android PWA standalone mode */
+.pb-safe-nav {
+  padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.bottom-nav-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Focus ring clarity */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* MapLibre attribution compact dark/light polish */
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  opacity: 0.85;
+}

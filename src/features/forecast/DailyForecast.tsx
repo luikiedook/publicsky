@@ -1,0 +1,188 @@
+import { ChevronRight, Droplets, Sunrise, Sunset, Sun, Wind } from 'lucide-react';
+import type { DailyPoint, UnitSystem } from '../../../shared/types';
+import { WeatherIcon } from '../../components/WeatherIcon';
+import {
+  formatClockTime,
+  formatDayName,
+  formatHourLabel,
+  formatPrecipAmount,
+  formatTemp,
+  formatWind,
+  tempToColor,
+} from '../../lib/format';
+
+interface DailyForecastProps {
+  daily: DailyPoint[];
+  units: UnitSystem;
+}
+
+/**
+ * Signature Dark Sky 7-day forecast with proportional color-coded temperature range bars
+ * and accessible native <details>/<summary> expandable rows.
+ */
+export function DailyForecast({ daily, units }: DailyForecastProps) {
+  if (daily.length === 0) return null;
+
+  const weekMin = Math.min(...daily.map((d) => d.tempLowF));
+  const weekMax = Math.max(...daily.map((d) => d.tempHighF));
+  const weekSpan = Math.max(1, weekMax - weekMin);
+
+  return (
+    <section aria-labelledby="weekly-heading" className="ps-card p-4 sm:p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="weekly-heading" className="text-sm font-semibold tracking-tight">
+          7-Day Forecast
+        </h2>
+        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          Tap any day for hourly details
+        </span>
+      </div>
+
+      <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+        {daily.map((day, idx) => {
+          const leftPct = ((day.tempLowF - weekMin) / weekSpan) * 100;
+          const widthPct = Math.max(8, ((day.tempHighF - day.tempLowF) / weekSpan) * 100);
+          const lowColor = tempToColor(day.tempLowF);
+          const highColor = tempToColor(day.tempHighF);
+          const midColor = tempToColor((day.tempLowF + day.tempHighF) / 2);
+
+          return (
+            <details
+              key={day.date}
+              className="ps-day-details group py-1"
+              style={{ borderColor: 'var(--border-hairline)' }}
+              open={idx === 0}
+            >
+              <summary className="flex items-center gap-2.5 rounded-xl px-1.5 py-2.5 transition-colors hover:bg-current/5">
+                <ChevronRight
+                  size={15}
+                  className="ps-day-chevron shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-hidden="true"
+                />
+
+                <span className="w-12 shrink-0 text-sm font-medium">
+                  {formatDayName(day.date, idx)}
+                </span>
+
+                <div className="flex w-14 shrink-0 items-center gap-1.5">
+                  <WeatherIcon icon={day.icon} size={20} />
+                  {day.precipProb >= 15 && (
+                    <span className="text-[11px] font-semibold tabular-nums text-sky-400">
+                      {day.precipProb}%
+                    </span>
+                  )}
+                </div>
+
+                <span
+                  className="w-8 shrink-0 text-right text-sm tabular-nums"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {formatTemp(day.tempLowF, units)}
+                </span>
+
+                {/* Dark Sky proportional temperature bar */}
+                <div className="relative mx-1.5 h-2 flex-1 rounded-full bg-current/10 overflow-hidden">
+                  <div
+                    className="absolute top-0 h-full rounded-full"
+                    style={{
+                      left: `${leftPct.toFixed(1)}%`,
+                      width: `${Math.min(100 - leftPct, widthPct).toFixed(1)}%`,
+                      background: `linear-gradient(90deg, ${lowColor}, ${midColor}, ${highColor})`,
+                    }}
+                  />
+                </div>
+
+                <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums">
+                  {formatTemp(day.tempHighF, units)}
+                </span>
+              </summary>
+
+              <div className="px-2 pb-3 pt-1 sm:px-4">
+                <p
+                  className="text-xs leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {day.summary}
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-2 text-[11px] tabular-nums">
+                  <span
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                    style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                  >
+                    <Droplets size={12} className="text-sky-400" aria-hidden="true" />
+                    Precip: {formatPrecipAmount(day.precipIn, units)}
+                    {day.snowIn >= 0.1 ? ` (Snow ${formatPrecipAmount(day.snowIn, units)})` : ''}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                    style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                  >
+                    <Wind size={12} className="text-teal-400" aria-hidden="true" />
+                    Max {formatWind(day.windMaxMph, units)}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                    style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                  >
+                    <Sun size={12} className="text-amber-400" aria-hidden="true" />
+                    UV {Math.round(day.uvMax)}
+                  </span>
+                  {day.sunrise && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                      style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                    >
+                      <Sunrise size={12} className="text-amber-300" aria-hidden="true" />
+                      {formatClockTime(day.sunrise)}
+                    </span>
+                  )}
+                  {day.sunset && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1"
+                      style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                    >
+                      <Sunset size={12} className="text-orange-400" aria-hidden="true" />
+                      {formatClockTime(day.sunset)}
+                    </span>
+                  )}
+                </div>
+
+                {day.hourly.length > 0 && (
+                  <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+                    {day.hourly
+                      .filter((_, hIdx) => (day.hourly.length > 14 ? hIdx % 2 === 0 : true))
+                      .map((h) => (
+                        <div
+                          key={h.time}
+                          className="flex w-12 shrink-0 flex-col items-center rounded-lg py-1.5 text-center"
+                          style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                        >
+                          <span
+                            className="text-[10px] tabular-nums"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {formatHourLabel(h.time, 1)}
+                          </span>
+                          <WeatherIcon icon={h.icon} size={15} className="my-1" />
+                          <span className="text-xs font-semibold tabular-nums">
+                            {formatTemp(h.tempF, units)}
+                          </span>
+                          {h.precipProb >= 15 && (
+                            <span className="text-[9px] tabular-nums text-sky-400">
+                              {h.precipProb}%
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
