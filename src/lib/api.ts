@@ -2,6 +2,7 @@ import type {
   ForecastResponse,
   GeocodeResult,
   HistoryResponse,
+  RadarManifestResponse,
   SavedLocation,
 } from '../../shared/types';
 
@@ -71,6 +72,30 @@ export async function fetchGeocode(
   if (!res.ok) return [];
   const body = (await res.json()) as { results?: GeocodeResult[] };
   return body.results ?? [];
+}
+
+const radarManifestCache = new Map<string, { fetchedAt: number; data: RadarManifestResponse }>();
+const RADAR_CLIENT_CACHE_MS = 90_000;
+
+export async function fetchRadarManifest(
+  region: 'conus' | 'alaska' | 'hawaii' | 'carib',
+  options?: { nocache?: boolean; signal?: AbortSignal },
+): Promise<RadarManifestResponse> {
+  const cached = radarManifestCache.get(region);
+  if (!options?.nocache && cached && Date.now() - cached.fetchedAt < RADAR_CLIENT_CACHE_MS) {
+    return cached.data;
+  }
+
+  const params = new URLSearchParams({ region });
+  if (options?.nocache) params.set('nocache', '1');
+
+  const res = await fetch(`/api/radar?${params.toString()}`, { signal: options?.signal });
+  if (!res.ok) {
+    throw new ApiError('Failed to load radar timeline', res.status);
+  }
+  const data = (await res.json()) as RadarManifestResponse;
+  radarManifestCache.set(region, { fetchedAt: Date.now(), data });
+  return data;
 }
 
 export function parseLocationFromUrl(): SavedLocation | null {

@@ -5,13 +5,14 @@ import { searchUSLocations } from './services/geocode';
 import { sampleLiveNexrad, unavailableGroundTruth } from './services/nexradSampler';
 import { fetchNwsBundle } from './services/nws';
 import { fetchOpenMeteoForecast, fetchOpenMeteoHistory } from './services/openMeteo';
+import { fetchRadarManifest, normalizeMrmsRegion } from './services/radarManifest';
 
 export interface Env {
   ASSETS?: Fetcher;
   NWS_USER_AGENT?: string;
 }
 
-const DEFAULT_UA = 'PublicSky/1.0 (https://github.com/Luikiedook; PublicSky US Weather PWA)';
+const DEFAULT_UA = 'PublicSky/1.0 (https://github.com/luikiedook/publicsky; PublicSky US Weather PWA)';
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -241,6 +242,42 @@ async function handleGeocode(request: Request, ctx: ExecutionContext): Promise<R
   return response;
 }
 
+async function handleRadarManifest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const region = normalizeMrmsRegion(url.searchParams.get('region'));
+  const forceRefresh = url.searchParams.has('nocache');
+  const cache = getEdgeCache();
+  const cacheKeyUrl = new URL(request.url);
+  cacheKeyUrl.search = `?region=${region}`;
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const cachedAtHeader = cached.headers.get('X-PublicSky-Cached-At');
+      const cachedAtMs = cachedAtHeader ? Number(cachedAtHeader) : null;
+      // Respect a 60-second floor on forced radar refreshes so upstream isn't hammered
+      if (!forceRefresh || (cachedAtMs !== null && Date.now() - cachedAtMs < 60_000)) {
+        return cached;
+      }
+    }
+  }
+
+  const userAgent = env.NWS_USER_AGENT || DEFAULT_UA;
+  const manifest = await fetchRadarManifest(region, userAgent);
+  const response = jsonResponse(manifest, 200, 'public, max-age=120, stale-while-revalidate=180', {
+    'X-PublicSky-Cache': 'MISS',
+    'X-PublicSky-Cached-At': String(Date.now()),
+    'X-PublicSky-Radar-Provider': manifest.provider,
+  });
+
+  if (cache) {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+
+  return response;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -262,6 +299,9 @@ export default {
       }
       if (url.pathname === '/api/geocode') {
         return handleGeocode(request, ctx);
+      }
+      if (url.pathname === '/api/radar') {
+        return handleRadarManifest(request, env, ctx);
       }
       if (url.pathname === '/api/health') {
         return jsonResponse({ status: 'ok', service: 'publicsky' }, 200);

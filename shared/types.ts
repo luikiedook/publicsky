@@ -27,6 +27,31 @@ export type PrecipIntensity = 'none' | 'drizzle' | 'light' | 'moderate' | 'heavy
 export type PrecipType = 'none' | 'rain' | 'snow' | 'mix';
 export type UnitSystem = 'imperial' | 'metric';
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type RadarPaletteId = 'darksky' | 'universal-blue' | 'classic' | 'nexrad';
+
+export interface RadarManifestFrame {
+  id: string;
+  timeEpochSec: number;
+  kind: 'past' | 'now' | 'future';
+  /** LibreWXR path prefix (e.g. "/v2/radar/1797856200"). */
+  path?: string;
+  /** Full raster tile URL template for non-LibreWXR fallback frames (NOAA MRMS). */
+  tileUrl?: string;
+}
+
+export interface RadarSatelliteFrame {
+  id: string;
+  timeEpochSec: number;
+  path: string;
+}
+
+export interface RadarManifestResponse {
+  provider: 'librewxr' | 'noaa-mrms';
+  host: string;
+  generatedAt: string;
+  frames: RadarManifestFrame[];
+  satelliteFrames: RadarSatelliteFrame[];
+}
 
 export interface SavedLocation {
   id: string;

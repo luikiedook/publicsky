@@ -149,7 +149,7 @@ export function SettingsDialog({
               </a>
             )}
             <a
-              href="https://github.com/Luikiedook"
+              href="https://github.com/luikiedook/publicsky"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
@@ -159,7 +159,7 @@ export function SettingsDialog({
                 color: 'var(--text-secondary)',
               }}
             >
-              <span>GitHub (@Luikiedook)</span>
+              <span>GitHub (publicsky)</span>
               <ExternalLink size={12} aria-hidden="true" />
             </a>
           </div>
@@ -188,8 +188,20 @@ export function SettingsDialog({
               — NOAA HRRR, NBM, ECMWF IFS, and ERA5 historical archive (CC BY 4.0).
             </li>
             <li>
-              • <strong>Iowa Environmental Mesonet (IEM)</strong> — NEXRAD base reflectivity &amp;
-              HRRR simulated reflectivity radar mosaics.
+              •{' '}
+              <a
+                href="https://librewxr.net/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline"
+              >
+                LibreWXR
+              </a>{' '}
+              — Smoothed high-DPI MRMS radar, 60-min nowcast, and GOES infrared clouds (CC BY 4.0).
+            </li>
+            <li>
+              • <strong>Iowa Environmental Mesonet (IEM)</strong> — Live NEXRAD ground-truth
+              reflectivity sampling.
             </li>
             <li>
               • <strong>OpenFreeMap &amp; OpenStreetMap</strong> — Vector basemap tiles.

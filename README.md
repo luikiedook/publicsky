@@ -8,7 +8,7 @@ Live app: [publicsky.luikiedook.workers.dev](https://publicsky.luikiedook.worker
 
 - **Hyperlocal Next-Hour Precipitation:** 3 km NOAA HRRR 15-minute precipitation curves anchored at `t = 0` against live **IEM NEXRAD Doppler** reflectivity at your coordinates.
 - **Multi-Model Accuracy & Transparency:** Blends official **NOAA/NWS** 2.5 km human-refined forecasts, **ASOS/AWOS** station observations, **HRRR**, **NBM**, and **ECMWF IFS**, with a subtle confidence pill that opens a side-by-side model comparison chart.
-- **Animated Radar:** MapLibre GL JS + OpenFreeMap vector styles with **IEM NEXRAD** past loops, **IEM HRRR** simulated future radar (with rain/snow/mix precip type) across the Lower 48, and automatic **NOAA OpenGeo MRMS** live radar fallback in Alaska, Hawaii, and Puerto Rico.
+- **Animated Dark Sky–Style Radar:** MapLibre GL JS on OpenFreeMap (`fiord` / `positron`) with radar and optional **GOES infrared clouds** layered cleanly *under* city labels and state borders—powered by clutter-free 512px **LibreWXR** smooth MRMS radar (past + 60-min nowcast + selectable Dark Sky, Blue, Classic, and NEXRAD palettes across all 50 states & territories) with automatic **NOAA OpenGeo MRMS** fallback.
 - **Time Machine (1940–Present):** Historical daily summaries, 24-hour temperature/precipitation/wind charts, and live **Today vs. Selected Date** deltas powered by Open-Meteo ERA5 / ERA5-Land archives.
 - **Official NWS Alerts:** Expandable severe weather watches, warnings, and advisories.
 - **Privacy-First & Installable Android PWA:** No accounts, no ads, local saved locations, shareable URLs, auto dark/light theme, PNG + maskable PWA icons, and offline forecast caching.
@@ -49,7 +49,8 @@ npm run build
 
 - **NOAA / National Weather Service** (`api.weather.gov` & `opengeo.ncep.noaa.gov`) — Public Domain
 - **Open-Meteo** (`open-meteo.com`) — CC BY 4.0 (free non-commercial tier permits voluntary donations)
-- **Iowa Environmental Mesonet (IEM)** — NEXRAD & HRRR radar mosaic tiles
+- **LibreWXR** (`librewxr.net`) — Smoothed MRMS radar, 60-min nowcast, and GOES infrared satellite tiles (CC BY 4.0)
+- **Iowa Environmental Mesonet (IEM)** — Live NEXRAD ground-truth reflectivity sampling
 - **OpenFreeMap & OpenStreetMap** — Vector map tiles
 
 ## License

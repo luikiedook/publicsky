@@ -1,104 +1,226 @@
-export interface RadarFrame {
+import type maplibregl from 'maplibre-gl';
+import type {
+  RadarManifestResponse,
+  RadarPaletteId,
+  RadarSatelliteFrame,
+} from '../../../shared/types';
+
+export interface RadarPaletteOption {
+  id: RadarPaletteId;
+  label: string;
+  schemeId: number;
+  legendGradient: string;
+}
+
+export const RADAR_PALETTES: RadarPaletteOption[] = [
+  {
+    id: 'darksky',
+    label: 'Dark Sky',
+    schemeId: 8,
+    legendGradient:
+      'linear-gradient(90deg, #9ec5fe 0%, #3b7ddd 30%, #4f46e5 62%, #d946ef 84%, #f43f5e 100%)',
+  },
+  {
+    id: 'universal-blue',
+    label: 'Blue',
+    schemeId: 2,
+    legendGradient:
+      'linear-gradient(90deg, #7dd3fc 0%, #0284c7 35%, #1d4ed8 58%, #facc15 80%, #ef4444 100%)',
+  },
+  {
+    id: 'classic',
+    label: 'Classic',
+    schemeId: 4,
+    legendGradient:
+      'linear-gradient(90deg, #4ade80 0%, #16a34a 35%, #15803d 55%, #facc15 78%, #ef4444 100%)',
+  },
+  {
+    id: 'nexrad',
+    label: 'NEXRAD',
+    schemeId: 6,
+    legendGradient:
+      'linear-gradient(90deg, #38bdf8 0%, #22c55e 32%, #eab308 60%, #f97316 78%, #ef4444 90%, #d946ef 100%)',
+  },
+];
+
+export const NOAA_MRMS_LEGEND_GRADIENT =
+  'linear-gradient(90deg, #60a5fa 0%, #22c55e 32%, #eab308 60%, #f97316 78%, #ef4444 90%, #d946ef 100%)';
+
+export interface ResolvedRadarFrame {
   id: string;
   label: string;
-  kind: 'past' | 'now' | 'future' | 'live-mrms';
+  kind: 'past' | 'now' | 'future';
   offsetMinutes: number;
+  timeEpochSec: number;
   tileUrl: string;
+  tileSize: number;
+  satelliteId: string | null;
 }
 
-export function openFreeMapStyleUrl(dark: boolean): string {
-  return dark
-    ? 'https://tiles.openfreemap.org/styles/dark'
-    : 'https://tiles.openfreemap.org/styles/positron';
+export interface ResolvedSatelliteLayer {
+  id: string;
+  tileUrl: string;
+  timeEpochSec: number;
 }
 
-export function buildMrmsWmsTileUrl(region: 'alaska' | 'hawaii' | 'carib'): string {
-  const layer = `${region}_bref_qcd`;
-  return `https://opengeo.ncep.noaa.gov/geoserver/${region}/${layer}/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=${layer}&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}`;
-}
-
-export function buildLiveRadarTileUrl(
-  mode: 'conus' | 'mrms',
-  mrmsRegion: 'alaska' | 'hawaii' | 'carib' | null,
-): string {
-  if (mode === 'conus') {
-    return 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q/{z}/{x}/{y}.png';
-  }
-  return buildMrmsWmsTileUrl(mrmsRegion ?? 'hawaii');
+export function getRadarPalette(id: RadarPaletteId): RadarPaletteOption {
+  return RADAR_PALETTES.find((p) => p.id === id) ?? RADAR_PALETTES[0];
 }
 
 /**
- * Build the complete frame list for CONUS (50 min past NEXRAD + Now + 3h HRRR precip-type future)
- * or a single live NOAA MRMS frame for Alaska / Hawaii / Puerto Rico.
+ * OpenFreeMap vector basemap styles:
+ * - Fiord: deep Dark Sky–style slate-navy for dark mode
+ * - Positron: crisp minimal light canvas for light mode
  */
-export function buildRadarFrames(
-  mode: 'conus' | 'mrms',
-  mrmsRegion: 'alaska' | 'hawaii' | 'carib' | null,
-  timezone: string,
-): RadarFrame[] {
-  const now = new Date();
-  // Round current time down to nearest 5 minutes for neat display timestamps
-  const baseMs = Math.floor(now.getTime() / (5 * 60_000)) * (5 * 60_000);
+export function openFreeMapStyleUrl(dark: boolean): string {
+  return dark
+    ? 'https://tiles.openfreemap.org/styles/fiord'
+    : 'https://tiles.openfreemap.org/styles/positron';
+}
 
-  const fmtTime = (ms: number) => {
+/**
+ * Find the lowest boundary or symbol (text label) layer in the current MapLibre style
+ * so weather radar and satellite overlays render UNDER state lines, highway shields,
+ * and city names instead of obscuring them.
+ */
+export function findRadarInsertBeforeId(map: maplibregl.Map): string | undefined {
+  const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type === 'symbol') return layer.id;
+    const sourceLayer = 'source-layer' in layer ? layer['source-layer'] : undefined;
+    if (sourceLayer === 'boundary') return layer.id;
+  }
+  return undefined;
+}
+
+export function buildLibreWxrRadarTileUrl(
+  host: string,
+  path: string,
+  paletteId: RadarPaletteId,
+): string {
+  const { schemeId } = getRadarPalette(paletteId);
+  const cleanHost = host.replace(/\/+$/, '');
+  // 512px smoothed tiles with snow/mix coloring enabled (1_1)
+  return `${cleanHost}${path}/512/{z}/{x}/{y}/${schemeId}/1_1.png`;
+}
+
+export function buildLibreWxrSatelliteTileUrl(host: string, path: string): string {
+  const cleanHost = host.replace(/\/+$/, '');
+  // GOES infrared cloud deck (scheme 0, options 0_0)
+  return `${cleanHost}${path}/512/{z}/{x}/{y}/0/0_0.png`;
+}
+
+export function buildFallbackNoaaMrmsTileUrl(
+  region: 'conus' | 'alaska' | 'hawaii' | 'carib',
+): string {
+  const layer = `${region}_bref_qcd`;
+  return `https://opengeo.ncep.noaa.gov/geoserver/${region}/${layer}/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=${layer}&CRS=EPSG:3857&WIDTH=512&HEIGHT=512&BBOX={bbox-epsg-3857}`;
+}
+
+export function buildClientFallbackManifest(
+  region: 'conus' | 'alaska' | 'hawaii' | 'carib',
+): RadarManifestResponse {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return {
+    provider: 'noaa-mrms',
+    host: 'https://opengeo.ncep.noaa.gov',
+    generatedAt: new Date(nowSec * 1000).toISOString(),
+    frames: [
+      {
+        id: `mrms-${region}-live`,
+        timeEpochSec: nowSec,
+        kind: 'now',
+        tileUrl: buildFallbackNoaaMrmsTileUrl(region),
+      },
+    ],
+    satelliteFrames: [],
+  };
+}
+
+function findNearestSatelliteId(
+  targetEpochSec: number,
+  satFrames: RadarSatelliteFrame[],
+): string | null {
+  if (satFrames.length === 0) return null;
+  let best = satFrames[0];
+  let bestDiff = Math.abs(targetEpochSec - best.timeEpochSec);
+  for (let i = 1; i < satFrames.length; i++) {
+    const diff = Math.abs(targetEpochSec - satFrames[i].timeEpochSec);
+    if (diff < bestDiff) {
+      best = satFrames[i];
+      bestDiff = diff;
+    }
+  }
+  return best.id;
+}
+
+/**
+ * Convert a server RadarManifestResponse into display-ready MapLibre frames
+ * for the selected palette and location timezone.
+ */
+export function resolveRadarTimeline(
+  manifest: RadarManifestResponse,
+  paletteId: RadarPaletteId,
+  timezone: string,
+): {
+  frames: ResolvedRadarFrame[];
+  satellites: ResolvedSatelliteLayer[];
+  nowIndex: number;
+  hasFuture: boolean;
+} {
+  const fmtTime = (epochSec: number) => {
+    const d = new Date(epochSec * 1000);
     try {
       return new Intl.DateTimeFormat('en-US', {
         hour: 'numeric',
         minute: '2-digit',
         timeZone: timezone,
-      }).format(new Date(ms));
+      }).format(d);
     } catch {
-      return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     }
   };
 
-  if (mode !== 'conus') {
-    const region = mrmsRegion ?? 'hawaii';
-    return [
-      {
-        id: `mrms-${region}`,
-        label: `Live (${fmtTime(baseMs)})`,
-        kind: 'live-mrms',
-        offsetMinutes: 0,
-        tileUrl: buildMrmsWmsTileUrl(region),
-      },
-    ];
-  }
+  const nowFrame =
+    manifest.frames.find((f) => f.kind === 'now') ?? manifest.frames[manifest.frames.length - 1];
+  const anchorSec = nowFrame?.timeEpochSec ?? Math.floor(Date.now() / 1000);
 
-  const frames: RadarFrame[] = [];
+  const frames: ResolvedRadarFrame[] = manifest.frames.map((frame) => {
+    const tileUrl =
+      manifest.provider === 'librewxr' && frame.path
+        ? buildLibreWxrRadarTileUrl(manifest.host, frame.path, paletteId)
+        : frame.tileUrl ?? buildFallbackNoaaMrmsTileUrl('conus');
 
-  // Past NEXRAD loop: -50m to -5m in 5-min steps (10 frames)
-  for (let m = 50; m >= 5; m -= 5) {
-    const padded = String(m).padStart(2, '0');
-    frames.push({
-      id: `nexrad-m${padded}m`,
-      label: fmtTime(baseMs - m * 60_000),
-      kind: 'past',
-      offsetMinutes: -m,
-      tileUrl: `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-m${padded}m/{z}/{x}/{y}.png`,
-    });
-  }
+    const rawOffsetMin = Math.round((frame.timeEpochSec - anchorSec) / 60);
+    const offsetMinutes = frame.kind === 'now' ? 0 : rawOffsetMin;
 
-  // Live current NEXRAD mosaic
-  frames.push({
-    id: 'nexrad-now',
-    label: fmtTime(baseMs),
-    kind: 'now',
-    offsetMinutes: 0,
-    tileUrl: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q/{z}/{x}/{y}.png',
+    return {
+      id: frame.id,
+      label: fmtTime(frame.timeEpochSec),
+      kind: frame.kind,
+      offsetMinutes,
+      timeEpochSec: frame.timeEpochSec,
+      tileUrl,
+      tileSize: 512,
+      satelliteId:
+        manifest.provider === 'librewxr'
+          ? findNearestSatelliteId(frame.timeEpochSec, manifest.satelliteFrames)
+          : null,
+    };
   });
 
-  // Future HRRR simulated reflectivity with precip type (Rain / Snow / Mix): +15m to +180m
-  for (let f = 15; f <= 180; f += 15) {
-    const padded = String(f).padStart(4, '0');
-    frames.push({
-      id: `hrrr-f${padded}`,
-      label: fmtTime(baseMs + f * 60_000),
-      kind: 'future',
-      offsetMinutes: f,
-      tileUrl: `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/hrrr::REFP-F${padded}-0/{z}/{x}/{y}.png`,
-    });
-  }
+  const satellites: ResolvedSatelliteLayer[] =
+    manifest.provider === 'librewxr'
+      ? manifest.satelliteFrames.map((sat) => ({
+          id: sat.id,
+          timeEpochSec: sat.timeEpochSec,
+          tileUrl: buildLibreWxrSatelliteTileUrl(manifest.host, sat.path),
+        }))
+      : [];
 
-  return frames;
+  const foundNow = frames.findIndex((f) => f.kind === 'now');
+  const nowIndex = foundNow >= 0 ? foundNow : Math.max(0, frames.length - 1);
+  const hasFuture = frames.some((f) => f.kind === 'future');
+
+  return { frames, satellites, nowIndex, hasFuture };
 }

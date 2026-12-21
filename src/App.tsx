@@ -524,7 +524,16 @@ export function App() {
                     >
                       Open-Meteo (CC BY 4.0)
                     </a>
-                    , IEM NEXRAD/HRRR · Updated {formatRelativeAge(forecast.fetchedAt)}
+                    ,{' '}
+                    <a
+                      href="https://librewxr.net/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:opacity-80"
+                    >
+                      LibreWXR
+                    </a>{' '}
+                    · Updated {formatRelativeAge(forecast.fetchedAt)}
                   </span>
                   <div className="flex items-center gap-3">
                     {DONATION_URL && (

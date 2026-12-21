@@ -1,9 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Maximize2, Radar } from 'lucide-react';
 import type { ForecastResponse } from '../../../shared/types';
-import { buildLiveRadarTileUrl, openFreeMapStyleUrl } from '../radar/radarTiles';
+import { fetchRadarManifest } from '../../lib/api';
+import { loadRadarPalette } from '../../lib/storage';
+import {
+  buildClientFallbackManifest,
+  findRadarInsertBeforeId,
+  openFreeMapStyleUrl,
+  resolveRadarTimeline,
+} from '../radar/radarTiles';
 
 interface RadarPreviewCardProps {
   forecast: ForecastResponse;
@@ -12,8 +19,8 @@ interface RadarPreviewCardProps {
 }
 
 /**
- * Interactive-ready lightweight live radar thumbnail right on the Forecast tab.
- * Tapping opens the full animated Radar view with past NEXRAD + future HRRR scrubbing.
+ * Lightweight live radar thumbnail right on the Forecast tab.
+ * Uses the same clutter-free Dark Sky smooth radar underneath city labels & borders.
  */
 export function RadarPreviewCard({
   forecast,
@@ -22,13 +29,18 @@ export function RadarPreviewCard({
 }: RadarPreviewCardProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const [hasFuture, setHasFuture] = useState(true);
 
-  const { lat, lon } = forecast.location;
-  const { mode, mrmsRegion } = forecast.radar;
+  const { lat, lon, timezone } = forecast.location;
+  const regionKey: 'conus' | 'alaska' | 'hawaii' | 'carib' =
+    forecast.radar.mode === 'conus' ? 'conus' : (forecast.radar.mrmsRegion ?? 'hawaii');
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
 
     const map = new maplibregl.Map({
       container: el,
@@ -39,31 +51,56 @@ export function RadarPreviewCard({
       attributionControl: false,
     });
 
-    map.on('load', () => {
-      const tileUrl = buildLiveRadarTileUrl(mode, mrmsRegion);
+    const mountRadarLayer = async () => {
+      let manifest;
+      try {
+        manifest = await fetchRadarManifest(regionKey, { signal: controller.signal });
+      } catch {
+        manifest = buildClientFallbackManifest(regionKey);
+      }
+      if (cancelled) return;
+
+      const palette = loadRadarPalette();
+      const timeline = resolveRadarTimeline(manifest, palette, timezone);
+      setHasFuture(timeline.hasFuture);
+
+      const liveFrame = timeline.frames[timeline.nowIndex] ?? timeline.frames[0];
+      if (!liveFrame || map.getSource('preview-radar')) return;
+
+      const beforeId = findRadarInsertBeforeId(map);
       map.addSource('preview-radar', {
         type: 'raster',
-        tiles: [tileUrl],
-        tileSize: 256,
+        tiles: [liveFrame.tileUrl],
+        tileSize: liveFrame.tileSize,
       });
-      map.addLayer({
-        id: 'preview-radar-layer',
-        type: 'raster',
-        source: 'preview-radar',
-        paint: {
-          'raster-opacity': 0.72,
-          'raster-fade-duration': 0,
+      map.addLayer(
+        {
+          id: 'preview-radar-layer',
+          type: 'raster',
+          source: 'preview-radar',
+          paint: {
+            'raster-opacity': resolvedDark ? 0.78 : 0.72,
+            'raster-fade-duration': 0,
+            'raster-resampling': 'linear',
+          },
         },
-      });
+        beforeId,
+      );
+    };
+
+    map.on('load', () => {
+      void mountRadarLayer();
     });
 
     mapRef.current = map;
 
     return () => {
+      cancelled = true;
+      controller.abort();
       map.remove();
       mapRef.current = null;
     };
-  }, [lat, lon, mode, mrmsRegion, resolvedDark]);
+  }, [lat, lon, regionKey, timezone, resolvedDark]);
 
   return (
     <section aria-label="Live radar preview" className="ps-card overflow-hidden">
@@ -87,7 +124,7 @@ export function RadarPreviewCard({
         {/* Top-left live badge */}
         <div className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-950/75 px-3 py-1 text-xs font-medium text-slate-100 backdrop-blur-md">
           <Radar size={13} className="text-sky-400" aria-hidden="true" />
-          <span>{mode === 'conus' ? 'Live NEXRAD + Future HRRR' : 'Live NOAA MRMS Radar'}</span>
+          <span>{hasFuture ? 'Live Radar · 1h Forecast' : 'Live NOAA MRMS Radar'}</span>
         </div>
 
         {/* Bottom-right CTA */}

@@ -1,5 +1,6 @@
 import type {
   ForecastResponse,
+  RadarPaletteId,
   SavedLocation,
   ThemePreference,
   UnitSystem,
@@ -12,6 +13,8 @@ const KEYS = {
   units: 'publicsky:units:v1',
   theme: 'color-scheme', // Matches index.html inline FOUC-prevention script
   lastForecastPrefix: 'publicsky:last-forecast:',
+  radarPalette: 'publicsky:radar-palette:v1',
+  radarClouds: 'publicsky:radar-clouds:v1',
 };
 
 export const DEFAULT_US_LOCATIONS: SavedLocation[] = [
@@ -142,6 +145,42 @@ export function hasChosenLocation(): boolean {
 export function markLocationChosen(): void {
   try {
     localStorage.setItem(KEYS.locationChosen, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRadarPalette(): RadarPaletteId {
+  try {
+    const raw = localStorage.getItem(KEYS.radarPalette);
+    if (raw === 'darksky' || raw === 'universal-blue' || raw === 'classic' || raw === 'nexrad') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'darksky';
+}
+
+export function saveRadarPalette(palette: RadarPaletteId): void {
+  try {
+    localStorage.setItem(KEYS.radarPalette, palette);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRadarClouds(): boolean {
+  try {
+    return localStorage.getItem(KEYS.radarClouds) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveRadarClouds(enabled: boolean): void {
+  try {
+    localStorage.setItem(KEYS.radarClouds, enabled ? '1' : '0');
   } catch {
     // ignore
   }

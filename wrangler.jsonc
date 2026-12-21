@@ -8,6 +8,6 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    "NWS_USER_AGENT": "PublicSky/1.0 (https://github.com/Luikiedook; PublicSky US Weather PWA)"
+    "NWS_USER_AGENT": "PublicSky/1.0 (https://github.com/luikiedook/publicsky; PublicSky US Weather PWA)"
   }
 }
