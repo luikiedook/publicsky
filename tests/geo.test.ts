@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyUSRegion,
   getRadarConfigForRegion,
+  hasMovedSignificantly,
+  haversineDistanceMiles,
   latLonToTilePixel,
   snapCoordinates,
 } from '../shared/geo';
@@ -58,5 +60,15 @@ describe('shared/geo', () => {
     expect(res.px).toBeLessThan(256);
     expect(res.py).toBeGreaterThanOrEqual(0);
     expect(res.py).toBeLessThan(256);
+  });
+
+  it('measures distance accurately and filters indoor GPS jitter below 0.5 miles', () => {
+    // ~150 meters drift inside Chicago Loop -> should NOT trigger move
+    expect(haversineDistanceMiles(41.8781, -87.6298, 41.8792, -87.6305)).toBeLessThan(0.2);
+    expect(hasMovedSignificantly(41.8781, -87.6298, 41.8792, -87.6305)).toBe(false);
+
+    // ~1.5 miles movement (Loop -> Lincoln Park) -> SHOULD trigger move
+    expect(haversineDistanceMiles(41.8781, -87.6298, 41.9001, -87.6345)).toBeGreaterThan(1.0);
+    expect(hasMovedSignificantly(41.8781, -87.6298, 41.9001, -87.6345)).toBe(true);
   });
 });

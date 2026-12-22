@@ -102,3 +102,37 @@ export function latLonToTilePixel(
 
   return { x, y, px, py };
 }
+
+/**
+ * Great-circle distance in statute miles between two latitude/longitude points.
+ */
+export function haversineDistanceMiles(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const earthRadiusMiles = 3958.7613;
+  return 2 * earthRadiusMiles * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/**
+ * Return true when coordinates moved far enough to warrant updating live weather & radar
+ * (defaults to 0.5 miles / ~800 m to ignore indoor GPS drift while following travel).
+ */
+export function hasMovedSignificantly(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+  thresholdMiles = 0.5,
+): boolean {
+  if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return true;
+  return haversineDistanceMiles(lat1, lon1, lat2, lon2) >= thresholdMiles;
+}

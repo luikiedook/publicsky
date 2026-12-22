@@ -17,6 +17,7 @@ interface LocationDialogProps {
   open: boolean;
   onClose: () => void;
   activeLocation: SavedLocation;
+  locationDisplayName: string;
   savedLocations: SavedLocation[];
   onSelectLocation: (loc: SavedLocation) => void;
   onAddSavedLocation: (loc: SavedLocation) => void;
@@ -30,6 +31,7 @@ export function LocationDialog({
   open,
   onClose,
   activeLocation,
+  locationDisplayName,
   savedLocations,
   onSelectLocation,
   onAddSavedLocation,
@@ -93,7 +95,10 @@ export function LocationDialog({
   };
 
   const handleCopyShare = async () => {
-    const url = buildShareUrl(activeLocation);
+    const shareLoc: SavedLocation = activeLocation.isCurrentLocation
+      ? { ...activeLocation, name: locationDisplayName, state: null }
+      : activeLocation;
+    const url = buildShareUrl(shareLoc);
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -191,9 +196,17 @@ export function LocationDialog({
             {gpsLoading ? (
               <Loader2 size={14} className="animate-spin" aria-hidden="true" />
             ) : (
-              <Navigation size={14} aria-hidden="true" />
+              <Navigation
+                size={14}
+                fill={activeLocation.isCurrentLocation ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
             )}
-            <span>Use Current Location (GPS)</span>
+            <span>
+              {activeLocation.isCurrentLocation
+                ? 'Following Location · Update'
+                : 'Follow Current Location'}
+            </span>
           </button>
 
           <button
@@ -220,6 +233,13 @@ export function LocationDialog({
           </button>
         </div>
 
+        {activeLocation.isCurrentLocation && (
+          <p className="text-2xs" style={{ color: 'var(--text-secondary)' }}>
+            Automatically tracks your phone when you open, return to, or move (&gt;0.5 mi) with
+            PublicSky. Pick any saved place below to lock to a fixed city.
+          </p>
+        )}
+
         {gpsError && (
           <p className="text-xs text-rose-400">{gpsError}</p>
         )}
@@ -235,6 +255,7 @@ export function LocationDialog({
           <ul className="space-y-1.5">
             {savedLocations.map((loc) => {
               const isActive =
+                !activeLocation.isCurrentLocation &&
                 Math.abs(loc.lat - activeLocation.lat) < 0.005 &&
                 Math.abs(loc.lon - activeLocation.lon) < 0.005;
               const label = loc.state ? `${loc.name}, ${loc.state}` : loc.name;

@@ -11,6 +11,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { hasMovedSignificantly } from '../shared/geo';
 import type {
   ForecastResponse,
   SavedLocation,
@@ -62,6 +63,10 @@ import {
 
 type TabId = 'forecast' | 'radar' | 'timemachine';
 
+const GPS_RESUME_COOLDOWN_MS = 2 * 60_000;
+const GPS_WATCH_MIN_INTERVAL_MS = 90_000;
+const GPS_MOVE_THRESHOLD_MILES = 0.5;
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('forecast');
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(() => loadSavedLocations());
@@ -90,6 +95,10 @@ export function App() {
   forecastRef.current = forecast;
   const offlineRef = useRef<string | null>(null);
   offlineRef.current = offlineCachedAt;
+  const activeLocationRef = useRef<SavedLocation>(activeLocation);
+  activeLocationRef.current = activeLocation;
+  const gpsInFlightRef = useRef(false);
+  const lastGpsCheckMsRef = useRef(0);
 
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
@@ -148,7 +157,12 @@ export function App() {
       loc: SavedLocation,
       opts?: { nocache?: boolean; silent?: boolean; signal?: AbortSignal },
     ) => {
-      const label = loc.state ? `${loc.name}, ${loc.state}` : loc.name;
+      // For automatic GPS tracking, omit `name` so the Worker resolves the real NWS City, ST
+      const label = loc.isCurrentLocation
+        ? undefined
+        : loc.state
+          ? `${loc.name}, ${loc.state}`
+          : loc.name;
       const seq = ++requestSeqRef.current;
       inFlightRef.current = true;
       if (opts?.nocache || opts?.silent) setRefreshing(true);
@@ -165,6 +179,13 @@ export function App() {
         setOfflineCachedAt(null);
         setError(null);
         saveLastForecast(loc.id, data);
+        if (loc.isCurrentLocation && data.location.name) {
+          saveActiveLocation({
+            ...loc,
+            name: data.location.name,
+            state: data.location.state,
+          });
+        }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (seq !== requestSeqRef.current) return;
@@ -193,19 +214,178 @@ export function App() {
     [],
   );
 
+  const syncCurrentLocation = useCallback(
+    (opts?: {
+      silent?: boolean;
+      forceForecastRefresh?: boolean;
+      freshFix?: boolean;
+      onSuccess?: () => void;
+    }) => {
+      const silent = opts?.silent ?? false;
+      const forceForecastRefresh = opts?.forceForecastRefresh ?? false;
+      const freshFix = opts?.freshFix ?? !silent;
+
+      if (!('geolocation' in navigator)) {
+        if (!silent) setGpsError('Geolocation is not supported by this browser.');
+        if (forceForecastRefresh) {
+          void loadWeather(activeLocationRef.current, { nocache: true, silent });
+        }
+        return;
+      }
+
+      if (gpsInFlightRef.current) return;
+      gpsInFlightRef.current = true;
+      if (!silent) {
+        setGpsLoading(true);
+        setGpsError(null);
+      } else if (forceForecastRefresh) {
+        setRefreshing(true);
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          gpsInFlightRef.current = false;
+          lastGpsCheckMsRef.current = Date.now();
+          const lat = Number(pos.coords.latitude.toFixed(4));
+          const lon = Number(pos.coords.longitude.toFixed(4));
+          const prev = activeLocationRef.current;
+          const moved =
+            !prev.isCurrentLocation ||
+            hasMovedSignificantly(prev.lat, prev.lon, lat, lon, GPS_MOVE_THRESHOLD_MILES);
+
+          if (moved) {
+            const loc: SavedLocation = {
+              id: 'current-location',
+              name: 'Current Location',
+              state: null,
+              lat,
+              lon,
+              isCurrentLocation: true,
+            };
+            markLocationChosen();
+            setShowFirstVisitGps(false);
+            setGpsError(null);
+            setActiveLocation(loc);
+          } else if (forceForecastRefresh) {
+            void loadWeather(prev, { nocache: true, silent });
+          } else if (silent) {
+            setRefreshing(false);
+          }
+
+          setGpsLoading(false);
+          opts?.onSuccess?.();
+        },
+        (geoErr) => {
+          gpsInFlightRef.current = false;
+          setGpsLoading(false);
+          if (!silent) {
+            setGpsError(formatGeolocationError(geoErr.code, isIosDevice()));
+          } else if (forceForecastRefresh) {
+            void loadWeather(activeLocationRef.current, { nocache: true, silent: true });
+          } else {
+            setRefreshing(false);
+          }
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: silent ? 12_000 : 15_000,
+          maximumAge: freshFix ? 0 : 60_000,
+        },
+      );
+    },
+    [loadWeather],
+  );
+
   const refreshIfStale = useCallback(
     (forceWhenOffline = false) => {
       if (inFlightRef.current) return;
       const current = forecastRef.current;
-      if (!current) return;
-      const stale = isForecastStale(current.fetchedAt, current.nextHour.hasPrecip);
+      const stale = current
+        ? isForecastStale(current.fetchedAt, current.nextHour.hasPrecip)
+        : false;
       const shouldRecoverOffline = forceWhenOffline && offlineRef.current !== null;
-      if (stale || shouldRecoverOffline) {
-        void loadWeather(activeLocation, { nocache: true, silent: true });
+
+      if (
+        activeLocationRef.current.isCurrentLocation &&
+        Date.now() - lastGpsCheckMsRef.current >= GPS_RESUME_COOLDOWN_MS
+      ) {
+        syncCurrentLocation({
+          silent: true,
+          forceForecastRefresh: stale || shouldRecoverOffline,
+        });
+        return;
+      }
+
+      if (current && (stale || shouldRecoverOffline)) {
+        void loadWeather(activeLocationRef.current, { nocache: true, silent: true });
       }
     },
-    [activeLocation, loadWeather],
+    [loadWeather, syncCurrentLocation],
   );
+
+  // On cold launch in Follow My Location mode, immediately check if the phone moved
+  useEffect(() => {
+    if (activeLocationRef.current.isCurrentLocation) {
+      syncCurrentLocation({ silent: true, freshFix: true });
+    }
+  }, [syncCurrentLocation]);
+
+  // Foreground-only GPS watch while Follow My Location is active (pauses when backgrounded)
+  useEffect(() => {
+    if (!activeLocation.isCurrentLocation || !('geolocation' in navigator)) return;
+
+    let watchId: number | null = null;
+
+    const startWatch = () => {
+      if (watchId !== null || document.visibilityState !== 'visible') return;
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const now = Date.now();
+          if (now - lastGpsCheckMsRef.current < GPS_WATCH_MIN_INTERVAL_MS) return;
+          const lat = Number(pos.coords.latitude.toFixed(4));
+          const lon = Number(pos.coords.longitude.toFixed(4));
+          const prev = activeLocationRef.current;
+          if (
+            prev.isCurrentLocation &&
+            hasMovedSignificantly(prev.lat, prev.lon, lat, lon, GPS_MOVE_THRESHOLD_MILES)
+          ) {
+            lastGpsCheckMsRef.current = now;
+            setActiveLocation({
+              id: 'current-location',
+              name: 'Current Location',
+              state: null,
+              lat,
+              lon,
+              isCurrentLocation: true,
+            });
+          }
+        },
+        () => {
+          // Silently ignore transient watchPosition errors while foregrounded
+        },
+        { enableHighAccuracy: false, maximumAge: 60_000, timeout: 20_000 },
+      );
+    };
+
+    const stopWatch = () => {
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') startWatch();
+      else stopWatch();
+    };
+
+    startWatch();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stopWatch();
+    };
+  }, [activeLocation.isCurrentLocation]);
 
   // Auto-refresh stale forecast on app resume, focus, reconnect, and 60-second heartbeat
   useEffect(() => {
@@ -256,14 +436,23 @@ export function App() {
     const controller = new AbortController();
     saveActiveLocation(activeLocation);
 
-    const url = new URL(window.location.href);
-    url.searchParams.set('lat', activeLocation.lat.toFixed(4));
-    url.searchParams.set('lon', activeLocation.lon.toFixed(4));
-    url.searchParams.set(
-      'name',
-      activeLocation.state ? `${activeLocation.name}, ${activeLocation.state}` : activeLocation.name,
-    );
-    window.history.replaceState({}, '', url.toString());
+    if (activeLocation.isCurrentLocation) {
+      // Keep the browser URL clean so reopening/restoring the tab keeps Follow My Location active
+      if (window.location.search) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } else {
+      const url = new URL(window.location.href);
+      url.searchParams.set('lat', activeLocation.lat.toFixed(4));
+      url.searchParams.set('lon', activeLocation.lon.toFixed(4));
+      url.searchParams.set(
+        'name',
+        activeLocation.state
+          ? `${activeLocation.name}, ${activeLocation.state}`
+          : activeLocation.name,
+      );
+      window.history.replaceState({}, '', url.toString());
+    }
 
     void loadWeather(activeLocation, { signal: controller.signal });
     return () => controller.abort();
@@ -301,36 +490,24 @@ export function App() {
   };
 
   const handleUseCurrentGps = (onSuccess?: () => void) => {
-    if (!('geolocation' in navigator)) {
-      setGpsError('Geolocation is not supported by this browser.');
-      return;
+    syncCurrentLocation({
+      silent: false,
+      forceForecastRefresh: true,
+      freshFix: true,
+      onSuccess,
+    });
+  };
+
+  const handleManualRefresh = () => {
+    if (activeLocation.isCurrentLocation) {
+      syncCurrentLocation({
+        silent: true,
+        forceForecastRefresh: true,
+        freshFix: true,
+      });
+    } else {
+      void loadWeather(activeLocation, { nocache: true });
     }
-    setGpsLoading(true);
-    setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(4));
-        const lon = Number(pos.coords.longitude.toFixed(4));
-        const loc: SavedLocation = {
-          id: `gps-${lat}-${lon}`,
-          name: 'Current Location',
-          state: null,
-          lat,
-          lon,
-          isCurrentLocation: true,
-        };
-        markLocationChosen();
-        setShowFirstVisitGps(false);
-        setActiveLocation(loc);
-        setGpsLoading(false);
-        onSuccess?.();
-      },
-      (geoErr) => {
-        setGpsError(formatGeolocationError(geoErr.code, isIosDevice()));
-        setGpsLoading(false);
-      },
-      { enableHighAccuracy: false, timeout: 15000, maximumAge: 180000 },
-    );
   };
 
   const locationDisplayName =
@@ -373,9 +550,24 @@ export function App() {
                 backgroundColor: 'var(--bg-surface)',
                 border: '1px solid var(--border-hairline)',
               }}
-              aria-label={`Change location, currently ${locationDisplayName}`}
+              aria-label={`Change location, currently ${locationDisplayName}${activeLocation.isCurrentLocation ? ' (following GPS)' : ''}`}
+              title={
+                activeLocation.isCurrentLocation
+                  ? 'Following your current location automatically'
+                  : 'Change location'
+              }
             >
-              <MapPin size={14} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
+              {activeLocation.isCurrentLocation ? (
+                <Navigation
+                  size={13}
+                  fill="currentColor"
+                  style={{ color: 'var(--accent)' }}
+                  className="shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <MapPin size={14} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
+              )}
               <span className="truncate max-w-[11rem] sm:max-w-[16rem]">{locationDisplayName}</span>
             </button>
           </div>
@@ -407,10 +599,18 @@ export function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => void loadWeather(activeLocation, { nocache: true })}
+              onClick={handleManualRefresh}
               disabled={refreshing || loading}
-              aria-label="Refresh weather forecast"
-              title="Refresh forecast"
+              aria-label={
+                activeLocation.isCurrentLocation
+                  ? 'Update location and refresh weather forecast'
+                  : 'Refresh weather forecast'
+              }
+              title={
+                activeLocation.isCurrentLocation
+                  ? 'Update location & refresh forecast'
+                  : 'Refresh forecast'
+              }
               className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
               style={{
                 backgroundColor: 'var(--bg-surface)',
@@ -737,6 +937,7 @@ export function App() {
         open={locationDialogOpen}
         onClose={() => setLocationDialogOpen(false)}
         activeLocation={activeLocation}
+        locationDisplayName={locationDisplayName}
         savedLocations={savedLocations}
         onSelectLocation={handleSelectLocation}
         onAddSavedLocation={handleAddSavedLocation}

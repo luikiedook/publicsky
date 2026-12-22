@@ -115,13 +115,15 @@ export function parseLocationFromUrl(): SavedLocation | null {
       lon <= 180
     ) {
       const display = name?.trim() || `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+      const isGpsLegacy = display.toLowerCase() === 'current location';
       const parts = display.split(',').map((s) => s.trim());
       return {
-        id: `url-${lat.toFixed(3)}-${lon.toFixed(3)}`,
+        id: isGpsLegacy ? 'current-location' : `url-${lat.toFixed(3)}-${lon.toFixed(3)}`,
         name: parts[0] || display,
         state: parts[1] ?? null,
         lat,
         lon,
+        ...(isGpsLegacy ? { isCurrentLocation: true } : {}),
       };
     }
   } catch {
