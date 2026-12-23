@@ -306,7 +306,7 @@ async function handleWindField(request: Request, env: Env, ctx: ExecutionContext
   const forceRefresh = url.searchParams.has('nocache');
   const cache = getEdgeCache();
   const cacheKeyUrl = new URL(request.url);
-  cacheKeyUrl.search = `?south=${snapped.south}&west=${snapped.west}&north=${snapped.north}&east=${snapped.east}`;
+  cacheKeyUrl.search = `?v=2&south=${snapped.south}&west=${snapped.west}&north=${snapped.north}&east=${snapped.east}`;
   const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
 
   if (cache) {

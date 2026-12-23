@@ -5,7 +5,7 @@ export const WIND_GRID_COLS = 7;
 
 const LAT_SPAN_TIERS = [4, 8, 16, 32, 56] as const;
 const LON_SPAN_TIERS = [6, 12, 24, 48, 84] as const;
-const FORECAST_HOUR_OFFSETS = [3, 6, 9, 12, 18, 24] as const;
+const MAX_FORECAST_HOURS = 24;
 
 export interface OpenMeteoWindPoint {
   latitude: number;
@@ -202,10 +202,10 @@ export function buildWindFieldResponse(
     gust: nowGust,
   });
 
-  // Future frames: +3h, +6h, +9h, +12h, +18h, +24h
+  // Future hourly frames: +1h through +24h (all 25 snapshots from the single Open-Meteo call)
   const sampleHourlyTimes = points[0]?.hourly?.time ?? [];
-  for (const offset of FORECAST_HOUR_OFFSETS) {
-    if (offset >= sampleHourlyTimes.length) continue;
+  for (let offset = 1; offset <= MAX_FORECAST_HOURS; offset++) {
+    if (offset >= sampleHourlyTimes.length) break;
     const uArr: number[] = [];
     const vArr: number[] = [];
     const gustArr: number[] = [];

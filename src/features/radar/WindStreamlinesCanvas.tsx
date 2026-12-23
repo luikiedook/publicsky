@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import type maplibregl from 'maplibre-gl';
 import type { WindFieldResponse } from '../../../shared/types';
 import { sampleWindAt } from './windFieldMath';
@@ -7,7 +7,8 @@ interface WindStreamlinesCanvasProps {
   map: maplibregl.Map | null;
   active: boolean;
   field: WindFieldResponse | null;
-  frameIdx: number;
+  playPosRef: MutableRefObject<number>;
+  playPosSnapshot: number;
   resolvedDark: boolean;
 }
 
@@ -89,33 +90,53 @@ function lookupScreenVector(
   return true;
 }
 
+function lookupBlendedScreenVector(
+  grid0: ScreenVectorGrid,
+  grid1: ScreenVectorGrid | null,
+  frac: number,
+  x: number,
+  y: number,
+  out: [number, number],
+  tmp: [number, number],
+): boolean {
+  if (!lookupScreenVector(grid0, x, y, out)) return false;
+  if (!grid1 || frac <= 1e-4) return true;
+  if (!lookupScreenVector(grid1, x, y, tmp)) return true;
+  out[0] += (tmp[0] - out[0]) * frac;
+  out[1] += (tmp[1] - out[1]) * frac;
+  return true;
+}
+
 /**
  * Draw graceful static wind flow ribbons when `prefers-reduced-motion: reduce` is enabled.
  */
 function drawStaticStreamlines(
   ctx: CanvasRenderingContext2D,
-  grid: ScreenVectorGrid,
+  grid0: ScreenVectorGrid,
+  grid1: ScreenVectorGrid | null,
+  frac: number,
   dark: boolean,
 ): void {
-  ctx.clearRect(0, 0, grid.width, grid.height);
+  ctx.clearRect(0, 0, grid0.width, grid0.height);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const spacing = Math.max(30, Math.round(Math.sqrt((grid.width * grid.height) / 210)));
+  const spacing = Math.max(30, Math.round(Math.sqrt((grid0.width * grid0.height) / 210)));
   const vec: [number, number] = [0, 0];
+  const tmp: [number, number] = [0, 0];
 
-  for (let gy = spacing * 0.5; gy < grid.height; gy += spacing) {
-    for (let gx = spacing * 0.5; gx < grid.width; gx += spacing) {
+  for (let gy = spacing * 0.5; gy < grid0.height; gy += spacing) {
+    for (let gx = spacing * 0.5; gx < grid0.width; gx += spacing) {
       let x = gx + (((gy * 17) % 11) - 5);
       let y = gy + (((gx * 13) % 11) - 5);
-      if (!lookupScreenVector(grid, x, y, vec)) continue;
+      if (!lookupBlendedScreenVector(grid0, grid1, frac, x, y, vec, tmp)) continue;
       const speed0 = Math.hypot(vec[0], vec[1]);
       if (speed0 < 0.4) continue;
 
       const steps = 11;
       const pts: Array<[number, number]> = [[x, y]];
       for (let s = 0; s < steps; s++) {
-        if (!lookupScreenVector(grid, x, y, vec)) break;
+        if (!lookupBlendedScreenVector(grid0, grid1, frac, x, y, vec, tmp)) break;
         const spd = Math.hypot(vec[0], vec[1]);
         if (spd < 0.3) break;
         const stepPx = Math.min(5.2, 1.1 + spd * 0.14);
@@ -139,7 +160,6 @@ function drawStaticStreamlines(
       }
       ctx.stroke();
 
-      // Tiny crisp directional dot at the leading head of each streamline
       const head = pts[pts.length - 1];
       ctx.fillStyle = ctx.strokeStyle;
       ctx.beginPath();
@@ -150,16 +170,16 @@ function drawStaticStreamlines(
 }
 
 /**
- * Silky 60fps Windy.com-style particle streamline layer synced cleanly to MapLibre's viewport.
- * Uses a precomputed 44×44 screen-space vector table for zero-GC 60/120fps animation, fades out
- * gracefully during map drag/pinch, pauses when hidden, and falls back to static ribbons under
- * `prefers-reduced-motion: reduce`.
+ * Silky 60fps Windy.com-style particle streamline layer synced cleanly to MapLibre's viewport
+ * and continuous forecast playhead. Caches compact 44×44 screen-space grids per hourly frame
+ * so temporal tweening runs allocation-free at 60/120fps with exact 1:1 lock to the heatmap.
  */
 export function WindStreamlinesCanvas({
   map,
   active,
   field,
-  frameIdx,
+  playPosRef,
+  playPosSnapshot,
   resolvedDark,
 }: WindStreamlinesCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -167,11 +187,10 @@ export function WindStreamlinesCanvas({
 
   const fieldRef = useRef<WindFieldResponse | null>(field);
   fieldRef.current = field;
-  const frameIdxRef = useRef(frameIdx);
-  frameIdxRef.current = frameIdx;
   const darkRef = useRef(resolvedDark);
   darkRef.current = resolvedDark;
-  const refreshGridRef = useRef<((clearCanvas: boolean) => void) | null>(null);
+  const invalidateGridCacheRef = useRef<((clearCanvas: boolean) => void) | null>(null);
+  const redrawStaticRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -194,9 +213,8 @@ export function WindStreamlinesCanvas({
     let width = 0;
     let height = 0;
     let dpr = 1;
-    let grid: ScreenVectorGrid | null = null;
+    const gridCache = new Map<number, ScreenVectorGrid>();
 
-    // Flat typed particle arrays for allocation-free 60fps animation
     let count = 0;
     let px = new Float32Array(0);
     let py = new Float32Array(0);
@@ -236,40 +254,82 @@ export function WindStreamlinesCanvas({
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        gridCache.clear();
         initParticles();
       }
     };
 
-    const rebuildGrid = (clearCanvas: boolean) => {
-      syncCanvasSize();
-      if (clearCanvas) {
-        ctx.clearRect(0, 0, width, height);
-      }
+    const getHourlyGrid = (currentField: WindFieldResponse, idx: number): ScreenVectorGrid | null => {
+      if (width <= 1 || height <= 1) return null;
+      const existing = gridCache.get(idx);
+      if (existing) return existing;
+      const built = buildScreenVectorGrid(map, currentField, idx, width, height);
+      gridCache.set(idx, built);
+      return built;
+    };
+
+    const resolveBlendedGrids = (): {
+      grid0: ScreenVectorGrid;
+      grid1: ScreenVectorGrid | null;
+      frac: number;
+    } | null => {
       const currentField = fieldRef.current;
-      if (!currentField || width <= 1 || height <= 1) {
-        grid = null;
+      if (!currentField || currentField.frames.length === 0 || width <= 1 || height <= 1) {
+        return null;
+      }
+      const maxIdx = currentField.frames.length - 1;
+      const pos = Math.max(0, Math.min(maxIdx, playPosRef.current));
+      const i0 = Math.floor(pos);
+      const i1 = Math.min(maxIdx, i0 + 1);
+      const frac = pos - i0;
+      const grid0 = getHourlyGrid(currentField, i0);
+      if (!grid0) return null;
+      const grid1 = frac > 1e-4 && i1 !== i0 ? getHourlyGrid(currentField, i1) : null;
+      return { grid0, grid1, frac };
+    };
+
+    const redrawStatic = () => {
+      if (!prefersReducedMotion) return;
+      syncCanvasSize();
+      const resolved = resolveBlendedGrids();
+      if (!resolved) {
+        ctx.clearRect(0, 0, width, height);
         return;
       }
-      grid = buildScreenVectorGrid(map, currentField, frameIdxRef.current, width, height);
+      drawStaticStreamlines(ctx, resolved.grid0, resolved.grid1, resolved.frac, darkRef.current);
+    };
+
+    const invalidateGridCache = (clearCanvas: boolean) => {
+      syncCanvasSize();
+      gridCache.clear();
+      if (clearCanvas) {
+        ctx.clearRect(0, 0, width, height);
+        if (!prefersReducedMotion) initParticles();
+      }
       if (prefersReducedMotion) {
-        drawStaticStreamlines(ctx, grid, darkRef.current);
-      } else if (clearCanvas) {
-        initParticles();
+        redrawStatic();
       }
     };
 
-    refreshGridRef.current = rebuildGrid;
+    invalidateGridCacheRef.current = invalidateGridCache;
+    redrawStaticRef.current = redrawStatic;
 
-    // 4 speed-tiered stroke styles: 4 crisp draw calls per frame instead of 600
     const bucketPaths: Array<Array<number>> = [[], [], [], []];
     const vec: [number, number] = [0, 0];
+    const tmp: [number, number] = [0, 0];
     let lastTs = performance.now();
 
     const stepFrame = (nowTs: number) => {
       if (disposed || prefersReducedMotion) return;
       rafId = window.requestAnimationFrame(stepFrame);
 
-      if (!isVisible || isDragging || !grid || width <= 1 || height <= 1) {
+      if (!isVisible || isDragging || width <= 1 || height <= 1) {
+        lastTs = nowTs;
+        return;
+      }
+
+      const resolved = resolveBlendedGrids();
+      if (!resolved) {
         lastTs = nowTs;
         return;
       }
@@ -291,8 +351,8 @@ export function WindStreamlinesCanvas({
       bucketPaths[2].length = 0;
       bucketPaths[3].length = 0;
 
-      // Fluid ribbon pace: calm winds drift lazily, breezy winds flow in ~35-70px silky ribbons
       const speedFactor = 0.145 * dtNorm;
+      const { grid0, grid1, frac } = resolved;
 
       for (let i = 0; i < count; i++) {
         age[i] += dtNorm;
@@ -303,7 +363,7 @@ export function WindStreamlinesCanvas({
 
         const x0 = px[i];
         const y0 = py[i];
-        if (!lookupScreenVector(grid, x0, y0, vec)) {
+        if (!lookupBlendedScreenVector(grid0, grid1, frac, x0, y0, vec, tmp)) {
           respawn(i, false);
           continue;
         }
@@ -316,7 +376,6 @@ export function WindStreamlinesCanvas({
           continue;
         }
 
-        // Mild nonlinear curve keeps calm zones visible while keeping 45+ mph winds fluid
         const glide = (0.35 + Math.pow(speed, 0.86)) * speedFactor;
         const dx = (u / speed) * glide;
         const dy = -(v / speed) * glide;
@@ -374,11 +433,11 @@ export function WindStreamlinesCanvas({
     const onMoveEnd = () => {
       isDragging = false;
       setCameraMoving(false);
-      rebuildGrid(true);
+      invalidateGridCache(true);
     };
 
     const onResize = () => {
-      rebuildGrid(true);
+      invalidateGridCache(true);
     };
 
     const onVisibilityChange = () => {
@@ -391,14 +450,15 @@ export function WindStreamlinesCanvas({
     map.on('resize', onResize);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    rebuildGrid(true);
+    invalidateGridCache(true);
     if (!prefersReducedMotion) {
       rafId = window.requestAnimationFrame(stepFrame);
     }
 
     return () => {
       disposed = true;
-      refreshGridRef.current = null;
+      invalidateGridCacheRef.current = null;
+      redrawStaticRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
       map.off('movestart', onMoveStart);
       map.off('moveend', onMoveEnd);
@@ -406,13 +466,19 @@ export function WindStreamlinesCanvas({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       ctx.clearRect(0, 0, width, height);
     };
-  }, [map, active]);
+  }, [map, active, playPosRef]);
 
-  // Smoothly pivot active wind streamlines in-place when forecast hour, wind field, or theme changes
+  // Clear cached screen grids in-place when a fresh regional wind field arrives (no canvas blink)
   useEffect(() => {
     if (!active) return;
-    refreshGridRef.current?.(false);
-  }, [active, field, frameIdx, resolvedDark]);
+    invalidateGridCacheRef.current?.(false);
+  }, [active, field]);
+
+  // Keep reduced-motion static streamlines synced when scrubbing or toggling theme
+  useEffect(() => {
+    if (!active) return;
+    redrawStaticRef.current?.();
+  }, [active, playPosSnapshot, resolvedDark]);
 
   if (!active) return null;
 

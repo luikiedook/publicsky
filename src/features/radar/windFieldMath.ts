@@ -209,6 +209,143 @@ export function sampleWindAt(
 }
 
 /**
+ * Fast spatial + continuous temporal interpolation of wind vector, speed, gust,
+ * and meteorological "from" bearing at any fractional timeline position (e.g. 3.4h).
+ * Interpolating Cartesian (u, v) avoids 359°->0° wraparound glitches completely.
+ */
+export function sampleWindAtTime(
+  field: WindFieldResponse,
+  playPos: number,
+  lat: number,
+  lon: number,
+  mode: 'bilinear' | 'bicubic' = 'bilinear',
+): WindSample | null {
+  if (field.frames.length === 0) return null;
+  const clamped = clamp(playPos, 0, field.frames.length - 1);
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(field.frames.length - 1, i0 + 1);
+  const frac = clamped - i0;
+
+  const s0 = sampleWindAt(field, i0, lat, lon, mode);
+  if (!s0) return null;
+  if (frac <= 1e-4 || i0 === i1) return s0;
+
+  const s1 = sampleWindAt(field, i1, lat, lon, mode);
+  if (!s1) return s0;
+
+  const u = s0.u + (s1.u - s0.u) * frac;
+  const v = s0.v + (s1.v - s0.v) * frac;
+  const speedMph = Math.hypot(u, v);
+  const gustMph = Math.max(speedMph, s0.gustMph + (s1.gustMph - s0.gustMph) * frac);
+  const fromDeg =
+    speedMph < 0.05 ? 0 : ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
+
+  return { u, v, speedMph, gustMph, fromDeg };
+}
+
+/**
+ * Exact Porter-Duff dual-layer raster opacity split so cross-fading Layer A (under)
+ * and Layer B (over) maintains constant total opacity `baseOpacity` with zero midpoint dip.
+ */
+export function computeCrossfadeOpacities(
+  baseOpacity: number,
+  frac: number,
+): { opacityA: number; opacityB: number } {
+  const o = clamp(baseOpacity, 0, 1);
+  const t = clamp(frac, 0, 1);
+  if (t <= 0) return { opacityA: o, opacityB: 0 };
+  if (t >= 1) return { opacityA: 0, opacityB: o };
+  const opacityB = o * t;
+  const opacityA = (o * (1 - t)) / Math.max(0.001, 1 - opacityB);
+  return { opacityA, opacityB };
+}
+
+/**
+ * Ping-pong dual-layer state assignment (even hours -> Layer A underneath, odd hours -> Layer B on top).
+ * Guarantees that whichever layer swaps textures at an integer hour boundary is at opacity 0,
+ * eliminating image-decode flicker completely while keeping constant total visual opacity.
+ */
+export function computeParityLayerState(
+  playPos: number,
+  frameCount: number,
+  baseOpacity: number,
+): {
+  evenIdx: number;
+  oddIdx: number;
+  opacityA: number;
+  opacityB: number;
+} {
+  if (frameCount <= 1) {
+    return { evenIdx: 0, oddIdx: 0, opacityA: clamp(baseOpacity, 0, 1), opacityB: 0 };
+  }
+  const maxIdx = frameCount - 1;
+  const clamped = clamp(playPos, 0, maxIdx);
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  const frac = clamped - i0;
+
+  if (i0 % 2 === 0) {
+    // Even hour (Layer A) -> Odd hour (Layer B on top)
+    const { opacityA, opacityB } = computeCrossfadeOpacities(baseOpacity, frac);
+    return { evenIdx: i0, oddIdx: i1, opacityA, opacityB };
+  }
+  // Odd hour (Layer B on top) -> Even hour (Layer A underneath)
+  // Top layer (B) carries weight (1 - frac); bottom layer (A) carries weight frac
+  const { opacityA, opacityB } = computeCrossfadeOpacities(baseOpacity, 1 - frac);
+  return { evenIdx: i1, oddIdx: i0, opacityA, opacityB };
+}
+
+/**
+ * Format an interpolated timestamp along the wind forecast timeline in the location's timezone.
+ * Snaps fractional times cleanly to 15-minute marks so the clock glides smoothly without jitter.
+ */
+export function formatInterpolatedWindTime(
+  field: WindFieldResponse | null,
+  playPos: number,
+  timezone: string,
+): string {
+  if (!field || field.frames.length === 0) return 'Now';
+  const clamped = clamp(playPos, 0, field.frames.length - 1);
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(field.frames.length - 1, i0 + 1);
+  const frac = clamped - i0;
+  const f0 = field.frames[i0];
+  const f1 = field.frames[i1];
+
+  const t0 = Date.parse(f0.time);
+  const t1 = Date.parse(f1.time);
+  if (!Number.isFinite(t0)) {
+    return clamped < 0.1 ? 'Now' : `+${Math.round(clamped)}h`;
+  }
+
+  let ms = Number.isFinite(t1) && i1 !== i0 ? t0 + (t1 - t0) * frac : t0;
+  // Snap smoothly to 15-minute increments while scrubbing/playing between hourly frames
+  if (clamped > 0.05) {
+    const stepMs = 15 * 60_000;
+    ms = Math.round(ms / stepMs) * stepMs;
+  }
+
+  const date = new Date(ms);
+  try {
+    const timeStr = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: timezone,
+    }).format(date);
+    if (clamped >= 18) {
+      const dayStr = new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        timeZone: timezone,
+      }).format(date);
+      return `${dayStr} ${timeStr}`;
+    }
+    return timeStr;
+  } catch {
+    return clamped < 0.1 ? 'Now' : `+${Math.round(clamped)}h`;
+  }
+}
+
+/**
  * Render a smooth, Mercator-aligned wind speed heatmap PNG data URL for a MapLibre `image` source.
  * Uses Catmull-Rom bicubic interpolation and exact Web Mercator Y inversion so the color field
  * aligns to the sub-pixel with coastlines, state borders, and animated streamlines.

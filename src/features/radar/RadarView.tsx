@@ -47,12 +47,13 @@ import {
   resolveRadarTimeline,
 } from './radarTiles';
 import {
+  computeParityLayerState,
   doesFieldCoverViewport,
+  formatInterpolatedWindTime,
   formatSpeedNumber,
-  formatWindFrameTime,
   getWindLegendTicks,
   renderWindHeatmapDataUrl,
-  sampleWindAt,
+  sampleWindAtTime,
   WIND_LEGEND_GRADIENT,
   windSpeedToCssColor,
 } from './windFieldMath';
@@ -70,9 +71,18 @@ const SPEEDS = [
   { label: '2×', ms: 300 },
 ];
 
+const WIND_SPEEDS = [
+  { label: '0.5×', hoursPerSec: 1.25 },
+  { label: '1×', hoursPerSec: 2.5 },
+  { label: '2×', hoursPerSec: 5.0 },
+];
+
 const WIND_STALE_MS = 20 * 60_000;
-const WIND_HEATMAP_SRC_ID = 'ps-wind-heatmap-src';
-const WIND_HEATMAP_LYR_ID = 'ps-wind-heatmap-lyr';
+const WIND_SRC_A = 'ps-wind-heatmap-src-a';
+const WIND_LYR_A = 'ps-wind-heatmap-lyr-a';
+const WIND_SRC_B = 'ps-wind-heatmap-src-b';
+const WIND_LYR_B = 'ps-wind-heatmap-lyr-b';
+const WIND_END_HOLD_MS = 650;
 
 function getMapViewportBounds(map: maplibregl.Map): WindFieldBounds {
   const b = map.getBounds();
@@ -102,12 +112,13 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   const [playing, setPlaying] = useState(true);
   const [speedIdx, setSpeedIdx] = useState(1);
 
-  // Wind view state
+  // Wind view state (continuous fractional playhead 0..24h for liquid 60fps playback)
   const [windField, setWindField] = useState<WindFieldResponse | null>(null);
   const [loadingWind, setLoadingWind] = useState(false);
   const [windError, setWindError] = useState<string | null>(null);
-  const [windFrameIdx, setWindFrameIdx] = useState(0);
+  const [windPlayPos, setWindPlayPos] = useState(0);
   const [windPlaying, setWindPlaying] = useState(false);
+  const [windSpeedIdx, setWindSpeedIdx] = useState(1);
   const [inspectedPoint, setInspectedPoint] = useState<{ lat: number; lon: number } | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
@@ -118,15 +129,118 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   const inspectMarkerRef = useRef<maplibregl.Marker | null>(null);
   const mountedRadarIdsRef = useRef<string[]>([]);
   const mountedSatIdsRef = useRef<string[]>([]);
+
+  // Ping-pong GPU heatmap texture cache & loaded-key tracking (zero-flicker hour transitions)
   const heatmapCacheRef = useRef<Map<string, string>>(new Map());
+  const loadedHeatmapKeyARef = useRef<string | null>(null);
+  const loadedHeatmapKeyBRef = useRef<string | null>(null);
+
   const windAbortRef = useRef<AbortController | null>(null);
   const windFieldRef = useRef<WindFieldResponse | null>(null);
   windFieldRef.current = windField;
+  const windPlayPosRef = useRef<number>(windPlayPos);
   const mapModeRef = useRef<RadarMapMode>(mapMode);
   mapModeRef.current = mapMode;
+  const resolvedDarkRef = useRef<boolean>(resolvedDark);
+  resolvedDarkRef.current = resolvedDark;
+  const mapReadyRef = useRef<boolean>(false);
+  mapReadyRef.current = mapReady;
   const activeIdxRef = useRef(frameIdx);
   activeIdxRef.current = frameIdx;
   const activeSatIdRef = useRef<string | null>(null);
+
+  // Imperatively sync dual ping-pong MapLibre heatmap layers at 60fps without React overhead
+  const syncWindHeatmapGpu = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || !mapReadyRef.current) return;
+
+    const field = windFieldRef.current;
+    const isWind = mapModeRef.current === 'wind';
+    const dark = resolvedDarkRef.current;
+
+    if (!isWind || !field || field.frames.length === 0) {
+      if (map.getLayer(WIND_LYR_A)) map.setPaintProperty(WIND_LYR_A, 'raster-opacity', 0);
+      if (map.getLayer(WIND_LYR_B)) map.setPaintProperty(WIND_LYR_B, 'raster-opacity', 0);
+      return;
+    }
+
+    const { south, west, north, east } = field.bounds;
+    const targetOpacity = dark ? 0.66 : 0.56;
+    const { evenIdx, oddIdx, opacityA, opacityB } = computeParityLayerState(
+      windPlayPosRef.current,
+      field.frames.length,
+      targetOpacity,
+    );
+
+    const getFrameTexture = (idx: number): { key: string; url: string } | null => {
+      const key = `${field.generatedAt}:${south},${west},${north},${east}:${idx}:${dark ? 'd' : 'l'}`;
+      let url = heatmapCacheRef.current.get(key);
+      if (!url) {
+        const rendered = renderWindHeatmapDataUrl(field, idx, dark, 224, 224);
+        if (!rendered) return null;
+        url = rendered;
+        heatmapCacheRef.current.set(key, url);
+        if (heatmapCacheRef.current.size > 32) {
+          const oldest = heatmapCacheRef.current.keys().next().value;
+          if (oldest) heatmapCacheRef.current.delete(oldest);
+        }
+      }
+      return { key, url };
+    };
+
+    const texA = getFrameTexture(evenIdx);
+    const texB = getFrameTexture(oddIdx);
+    if (!texA || !texB) return;
+
+    const coordinates: [[number, number], [number, number], [number, number], [number, number]] = [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south],
+    ];
+
+    const beforeId = findRadarInsertBeforeId(map);
+
+    const upsertLayer = (
+      srcId: string,
+      lyrId: string,
+      tex: { key: string; url: string },
+      loadedRef: React.MutableRefObject<string | null>,
+      opacity: number,
+    ) => {
+      const existingSrc = map.getSource(srcId) as maplibregl.ImageSource | undefined;
+      if (!existingSrc) {
+        map.addSource(srcId, { type: 'image', url: tex.url, coordinates });
+        map.addLayer(
+          {
+            id: lyrId,
+            type: 'raster',
+            source: srcId,
+            paint: {
+              'raster-opacity': opacity,
+              'raster-opacity-transition': { duration: 0, delay: 0 },
+              'raster-fade-duration': 0,
+              'raster-resampling': 'linear',
+            },
+          },
+          beforeId,
+        );
+        loadedRef.current = tex.key;
+      } else {
+        if (loadedRef.current !== tex.key) {
+          existingSrc.updateImage({ url: tex.url, coordinates });
+          loadedRef.current = tex.key;
+        }
+        if (map.getLayer(lyrId)) {
+          map.setPaintProperty(lyrId, 'raster-opacity', opacity);
+        }
+      }
+    };
+
+    // Layer A (even hours) always sits directly underneath Layer B (odd hours), both beneath borders/labels
+    upsertLayer(WIND_SRC_A, WIND_LYR_A, texA, loadedHeatmapKeyARef, opacityA);
+    upsertLayer(WIND_SRC_B, WIND_LYR_B, texB, loadedHeatmapKeyBRef, opacityB);
+  }, []);
 
   // Fetch unified radar manifest (LibreWXR primary + NOAA MRMS automatic fallback)
   const loadManifest = useCallback(
@@ -181,7 +295,9 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
       });
       if (!controller.signal.aborted) {
         setWindField(data);
-        setWindFrameIdx((prev) => Math.min(prev, Math.max(0, data.frames.length - 1)));
+        const clamped = Math.min(windPlayPosRef.current, Math.max(0, data.frames.length - 1));
+        windPlayPosRef.current = clamped;
+        setWindPlayPos(clamped);
       }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -241,6 +357,8 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     mountedRadarIdsRef.current = [];
     mountedSatIdsRef.current = [];
     heatmapCacheRef.current.clear();
+    loadedHeatmapKeyARef.current = null;
+    loadedHeatmapKeyBRef.current = null;
 
     const map = new maplibregl.Map({
       container: el,
@@ -274,6 +392,8 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
       windAbortRef.current?.abort();
       mountedRadarIdsRef.current = [];
       mountedSatIdsRef.current = [];
+      loadedHeatmapKeyARef.current = null;
+      loadedHeatmapKeyBRef.current = null;
       inspectMarkerRef.current?.remove();
       inspectMarkerRef.current = null;
       marker.remove();
@@ -466,69 +586,11 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     };
   }, [mapReady, mapMode, loadWindForViewport]);
 
-  // 7. Mount / update smooth bicubic wind speed heatmap UNDER state borders & city labels
+  // 7. Sync dual-layer wind heatmap whenever mode, field, theme, or paused scrub position changes
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-
-    if (mapMode !== 'wind' || !windField || !windField.frames[windFrameIdx]) {
-      if (map.getLayer(WIND_HEATMAP_LYR_ID)) {
-        map.setPaintProperty(WIND_HEATMAP_LYR_ID, 'raster-opacity', 0);
-      }
-      return;
-    }
-
-    const { south, west, north, east } = windField.bounds;
-    const cacheKey = `${windField.generatedAt}:${south},${west},${north},${east}:${windFrameIdx}:${resolvedDark ? 'd' : 'l'}`;
-    let dataUrl = heatmapCacheRef.current.get(cacheKey);
-    if (!dataUrl) {
-      const rendered = renderWindHeatmapDataUrl(windField, windFrameIdx, resolvedDark, 224, 224);
-      if (!rendered) return;
-      dataUrl = rendered;
-      heatmapCacheRef.current.set(cacheKey, dataUrl);
-      if (heatmapCacheRef.current.size > 16) {
-        const oldest = heatmapCacheRef.current.keys().next().value;
-        if (oldest) heatmapCacheRef.current.delete(oldest);
-      }
-    }
-
-    const coordinates: [[number, number], [number, number], [number, number], [number, number]] = [
-      [west, north],
-      [east, north],
-      [east, south],
-      [west, south],
-    ];
-
-    const targetOpacity = resolvedDark ? 0.66 : 0.56;
-    const existingSrc = map.getSource(WIND_HEATMAP_SRC_ID) as maplibregl.ImageSource | undefined;
-
-    if (existingSrc) {
-      existingSrc.updateImage({ url: dataUrl, coordinates });
-      if (map.getLayer(WIND_HEATMAP_LYR_ID)) {
-        map.setPaintProperty(WIND_HEATMAP_LYR_ID, 'raster-opacity', targetOpacity);
-      }
-    } else {
-      map.addSource(WIND_HEATMAP_SRC_ID, {
-        type: 'image',
-        url: dataUrl,
-        coordinates,
-      });
-      map.addLayer(
-        {
-          id: WIND_HEATMAP_LYR_ID,
-          type: 'raster',
-          source: WIND_HEATMAP_SRC_ID,
-          paint: {
-            'raster-opacity': targetOpacity,
-            'raster-opacity-transition': { duration: 220, delay: 0 },
-            'raster-fade-duration': 0,
-            'raster-resampling': 'linear',
-          },
-        },
-        findRadarInsertBeforeId(map),
-      );
-    }
-  }, [mapReady, mapMode, windField, windFrameIdx, resolvedDark]);
+    if (!mapReady) return;
+    syncWindHeatmapGpu();
+  }, [mapReady, mapMode, windField, windPlayPos, resolvedDark, syncWindHeatmapGpu]);
 
   // 8. Manage subtle tapped inspection ring marker on Wind map
   useEffect(() => {
@@ -573,15 +635,63 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     return () => window.clearTimeout(timer);
   }, [mapMode, playing, frameIdx, timeline.frames, speedIdx, mapReady]);
 
-  // 10. Wind forecast playback loop (steps gently across +3h..+24h when user hits Play)
+  // 10. Continuous 60fps Wind forecast playback (glides GPU heatmap & streamlines in 1:1 lock)
   useEffect(() => {
-    if (mapMode !== 'wind' || !windPlaying || !windField || windField.frames.length <= 1) return;
-    const delay = windFrameIdx === windField.frames.length - 1 ? 1800 : 1150;
-    const timer = window.setTimeout(() => {
-      setWindFrameIdx((prev) => (prev + 1) % windField.frames.length);
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [mapMode, windPlaying, windField, windFrameIdx]);
+    if (mapMode !== 'wind' || !windPlaying || !windField || windField.frames.length <= 1 || !mapReady) {
+      return;
+    }
+
+    const maxIdx = windField.frames.length - 1;
+    const hoursPerSec = WIND_SPEEDS[windSpeedIdx].hoursPerSec;
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastUiSyncTs = 0;
+    let endHoldRemainingMs = 0;
+
+    const tick = (nowTs: number) => {
+      rafId = window.requestAnimationFrame(tick);
+
+      if (document.visibilityState !== 'visible') {
+        lastTs = nowTs;
+        return;
+      }
+
+      const dtMs = Math.min(50, Math.max(4, nowTs - lastTs));
+      lastTs = nowTs;
+
+      if (endHoldRemainingMs > 0) {
+        endHoldRemainingMs -= dtMs;
+        if (endHoldRemainingMs <= 0) {
+          windPlayPosRef.current = 0;
+          syncWindHeatmapGpu();
+          setWindPlayPos(0);
+          lastUiSyncTs = nowTs;
+        }
+        return;
+      }
+
+      let nextPos = windPlayPosRef.current + (dtMs / 1000) * hoursPerSec;
+      if (nextPos >= maxIdx) {
+        nextPos = maxIdx;
+        endHoldRemainingMs = WIND_END_HOLD_MS;
+      }
+
+      windPlayPosRef.current = nextPos;
+      // Update GPU cross-fade every frame at 60fps; streamline canvas reads windPlayPosRef directly
+      syncWindHeatmapGpu();
+
+      // Throttle React slider/clock/arrow UI updates to ~18fps for fluid UI & minimal CPU
+      if (nowTs - lastUiSyncTs >= 55 || nextPos === maxIdx) {
+        lastUiSyncTs = nowTs;
+        setWindPlayPos(nextPos);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [mapMode, windPlaying, windField, windSpeedIdx, mapReady, syncWindHeatmapGpu]);
 
   const currentFrame = timeline.frames[frameIdx] ?? timeline.frames[0];
   const isLibreWxr = (manifest?.provider ?? 'librewxr') === 'librewxr';
@@ -595,12 +705,11 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
       ? (timeline.nowIndex / (timeline.frames.length - 1)) * 100
       : 100;
 
-  const activeWindFrame = windField?.frames[windFrameIdx] ?? null;
   const targetPoint = inspectedPoint ?? { lat, lon };
   const sampledWind = useMemo(() => {
-    if (!windField || !activeWindFrame) return null;
-    return sampleWindAt(windField, windFrameIdx, targetPoint.lat, targetPoint.lon, 'bilinear');
-  }, [windField, activeWindFrame, windFrameIdx, targetPoint.lat, targetPoint.lon]);
+    if (!windField || windField.frames.length === 0) return null;
+    return sampleWindAtTime(windField, windPlayPos, targetPoint.lat, targetPoint.lon, 'bilinear');
+  }, [windField, windPlayPos, targetPoint.lat, targetPoint.lon]);
 
   // Fallback to active city's live wind while the first grid loads (~250ms) so UI never flashes empty
   const displayWind = useMemo(() => {
@@ -611,7 +720,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
         fromDeg: sampledWind.fromDeg,
       };
     }
-    if (!inspectedPoint && windFrameIdx === 0) {
+    if (!inspectedPoint && windPlayPos < 0.05) {
       return {
         speedMph: forecast.current.windSpeedMph,
         gustMph: forecast.current.windGustMph ?? forecast.current.windSpeedMph,
@@ -622,7 +731,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   }, [
     sampledWind,
     inspectedPoint,
-    windFrameIdx,
+    windPlayPos,
     forecast.current.windSpeedMph,
     forecast.current.windGustMph,
     forecast.current.windDirDeg,
@@ -638,6 +747,13 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
       setWindPlaying(false);
       setInspectedPoint(null);
     }
+  };
+
+  const handleScrubWind = (nextPos: number) => {
+    setWindPlaying(false);
+    windPlayPosRef.current = nextPos;
+    setWindPlayPos(nextPos);
+    syncWindHeatmapGpu();
   };
 
   const handleRecenter = () => {
@@ -677,10 +793,9 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
         ? { text: 'LIVE', bg: 'rgba(56, 189, 248, 0.24)', color: '#7dd3fc' }
         : { text: 'PAST', bg: 'rgba(148, 163, 184, 0.22)', color: '#cbd5e1' };
 
-  const windFrameLabel = activeWindFrame
-    ? formatWindFrameTime(activeWindFrame.time, activeWindFrame.offsetHours, timezone)
-    : 'Now';
-  const windOffsetHours = activeWindFrame?.offsetHours ?? 0;
+  const windFrameLabel = formatInterpolatedWindTime(windField, windPlayPos, timezone);
+  const roundedWindHours = Math.round(windPlayPos);
+  const isWindLive = windPlayPos < 0.1;
   const isBusyRefreshing = mapMode === 'wind' ? loadingWind : refreshingRadar;
   const showGusts =
     displayWind !== null && displayWind.gustMph - displayWind.speedMph >= 3;
@@ -704,7 +819,8 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
         map={mapReady ? mapRef.current : null}
         active={mapReady && mapMode === 'wind'}
         field={windField}
-        frameIdx={windFrameIdx}
+        playPosRef={windPlayPosRef}
+        playPosSnapshot={windPlayPos}
         resolvedDark={resolvedDark}
       />
 
@@ -714,7 +830,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
         <div
           role="tablist"
           aria-label="Map layer mode"
-          className="pointer-events-auto inline-flex items-center rounded-xl bg-slate-950/82 p-1 text-xs text-slate-200 backdrop-blur-md shadow-lg border border-white/10"
+          className="pointer-events-auto inline-flex items-center rounded-xl border border-white/10 bg-slate-950/82 p-1 text-xs text-slate-200 backdrop-blur-md shadow-lg"
         >
           <button
             type="button"
@@ -802,14 +918,14 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
           /* Minimal, airy single-pill live Wind readout (tap anywhere on map to inspect) */
           <div className="pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-xl bg-slate-950/80 px-3 py-2 text-xs text-slate-100 backdrop-blur-md shadow-lg">
             <span
-              className="rounded-md px-1.5 py-0.5 text-3xs font-bold tracking-wider"
+              className="rounded-md px-1.5 py-0.5 text-3xs font-bold tracking-wider tabular-nums"
               style={
-                windOffsetHours === 0
+                isWindLive
                   ? { backgroundColor: 'rgba(16, 185, 129, 0.24)', color: '#6ee7b7' }
                   : { backgroundColor: 'rgba(139, 92, 246, 0.24)', color: '#c4b5fd' }
               }
             >
-              {windOffsetHours === 0 ? 'LIVE' : `+${windOffsetHours}H`}
+              {isWindLive ? 'LIVE' : `+${Math.max(1, roundedWindHours)}H`}
             </span>
 
             {displayWind ? (
@@ -1056,7 +1172,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
             </div>
           )
         ) : (
-          /* Clean Wind Forecast Scrubber + Integrated Smooth Speed Scale */
+          /* Fluid 24h Wind Forecast Scrubber + Speed Control + Slim Speed Scale */
           <div className="space-y-2.5">
             <div className="flex items-center gap-3">
               <button
@@ -1078,12 +1194,9 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
                   type="range"
                   min={0}
                   max={Math.max(0, (windField?.frames.length ?? 1) - 1)}
-                  step={1}
-                  value={Math.min(windFrameIdx, Math.max(0, (windField?.frames.length ?? 1) - 1))}
-                  onChange={(e) => {
-                    setWindPlaying(false);
-                    setWindFrameIdx(Number(e.target.value));
-                  }}
+                  step={0.1}
+                  value={Math.min(windPlayPos, Math.max(0, (windField?.frames.length ?? 1) - 1))}
+                  onChange={(e) => handleScrubWind(Number(e.target.value))}
                   disabled={!windField || windField.frames.length <= 1}
                   aria-label="Wind forecast timeline scrubber"
                   className="ps-range w-full"
@@ -1091,12 +1204,9 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
                 <div className="mt-1 flex items-center justify-between text-3xs font-medium tabular-nums text-slate-400">
                   <button
                     type="button"
-                    onClick={() => {
-                      setWindPlaying(false);
-                      setWindFrameIdx(0);
-                    }}
+                    onClick={() => handleScrubWind(0)}
                     className={
-                      windFrameIdx === 0
+                      isWindLive
                         ? 'font-semibold text-emerald-400'
                         : 'hover:text-slate-200 hover:underline'
                     }
@@ -1107,6 +1217,15 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
                   <span>+24h Forecast</span>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setWindSpeedIdx((i) => (i + 1) % WIND_SPEEDS.length)}
+                aria-label={`Change wind playback speed, currently ${WIND_SPEEDS[windSpeedIdx].label}`}
+                className="shrink-0 rounded-lg bg-slate-800/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-slate-200 hover:bg-slate-700"
+              >
+                {WIND_SPEEDS[windSpeedIdx].label}
+              </button>
             </div>
 
             {/* Integrated slim Windy-style speed gradient scale */}

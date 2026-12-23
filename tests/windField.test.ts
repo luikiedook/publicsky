@@ -8,10 +8,13 @@ import {
   windToUv,
 } from '../worker/services/windField';
 import {
+  computeCrossfadeOpacities,
+  computeParityLayerState,
   doesFieldCoverViewport,
   latToMercatorY,
   mercatorYToLat,
   sampleWindAt,
+  sampleWindAtTime,
   windSpeedToRgba,
 } from '../src/features/radar/windFieldMath';
 
@@ -88,11 +91,14 @@ describe('snapWindBounds and wind grid builder', () => {
 
     const field = buildWindFieldResponse(points, bounds, 2, 2, '2026-12-23T00:15:00Z');
     expect(field).not.toBeNull();
-    expect(field?.frames.map((f) => f.offsetHours)).toEqual([0, 3, 6, 9, 12, 18, 24]);
+    expect(field?.frames.length).toBe(25);
+    expect(field?.frames.map((f) => f.offsetHours)).toEqual(
+      Array.from({ length: 25 }, (_, i) => i),
+    );
     // Frame 0 is West wind (270°) -> blowing East (+u, v=0)
     expect(field?.frames[0].u[0]).toBe(10);
     expect(field?.frames[0].v[0]).toBeCloseTo(0, 1);
-    // Frame 1 (+3h) is South wind (180°) -> blowing North (u=0, +v)
+    // Frame 1 (+1h) is South wind (180°) -> blowing North (u=0, +v)
     expect(field?.frames[1].u[0]).toBeCloseTo(0, 1);
     expect(field?.frames[1].v[0]).toBe(14);
   });
@@ -152,5 +158,55 @@ describe('client wind interpolation, Mercator projection, and palette', () => {
     expect(
       doesFieldCoverViewport(sampleField, { south: 39, west: -89, north: 43, east: -85 }),
     ).toBe(false);
+  });
+
+  it('interpolates wind smoothly across fractional hours without 359°->0° wrap glitches', () => {
+    const rotatingField: WindFieldResponse = {
+      ...sampleField,
+      frames: [
+        {
+          time: '2026-12-23T00:00:00Z',
+          offsetHours: 0,
+          // 350° wind (~NNW) vs 10° wind (~NNE): Cartesian midpoint is pure 0° North wind
+          u: [1.74, 1.74, 1.74, 1.74],
+          v: [-9.85, -9.85, -9.85, -9.85],
+          gust: [14, 14, 14, 14],
+        },
+        {
+          time: '2026-12-23T01:00:00Z',
+          offsetHours: 1,
+          u: [-1.74, -1.74, -1.74, -1.74],
+          v: [-9.85, -9.85, -9.85, -9.85],
+          gust: [20, 20, 20, 20],
+        },
+      ],
+    };
+
+    const half = sampleWindAtTime(rotatingField, 0.5, 42, -87);
+    expect(half).not.toBeNull();
+    expect(half?.u).toBeCloseTo(0, 2);
+    expect(half?.v).toBeCloseTo(-9.85, 2);
+    expect(Math.round(half?.fromDeg ?? -1) % 360).toBe(0);
+    expect(half?.gustMph).toBeCloseTo(17, 1);
+  });
+
+  it('preserves constant Porter-Duff total opacity across dual-layer parity crossfades', () => {
+    const base = 0.66;
+    for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+      const { opacityA, opacityB } = computeCrossfadeOpacities(base, frac);
+      const total = opacityB + opacityA * (1 - opacityB);
+      expect(total).toBeCloseTo(base, 5);
+    }
+
+    // Crossing from hour 0->1->2 keeps Layer B stable across 1.0 while Layer A swaps at opacity 0
+    const before1 = computeParityLayerState(0.99, 25, base);
+    const at1 = computeParityLayerState(1.0, 25, base);
+    const after1 = computeParityLayerState(1.01, 25, base);
+    expect(before1.oddIdx).toBe(1);
+    expect(at1.oddIdx).toBe(1);
+    expect(at1.opacityA).toBeCloseTo(0, 5);
+    expect(at1.opacityB).toBeCloseTo(base, 5);
+    expect(after1.oddIdx).toBe(1);
+    expect(after1.evenIdx).toBe(2);
   });
 });
