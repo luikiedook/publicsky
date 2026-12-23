@@ -11,6 +11,7 @@ import {
   Play,
   Radar,
   RefreshCw,
+  Share2,
   Wind,
   X,
   Zap,
@@ -69,11 +70,13 @@ import {
   windSpeedToCssColor,
 } from './windFieldMath';
 import { WindStreamlinesCanvas } from './WindStreamlinesCanvas';
+import type { RadarSnapshotInput } from '../share/shareCardRenderer';
 
 interface RadarViewProps {
   forecast: ForecastResponse;
   units: UnitSystem;
   resolvedDark: boolean;
+  onShareRadar?: (snapshot: RadarSnapshotInput) => void;
 }
 
 const SPEEDS = [
@@ -111,7 +114,7 @@ function getMapViewportBounds(map: maplibregl.Map): WindFieldBounds {
   };
 }
 
-export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
+export function RadarView({ forecast, units, resolvedDark, onShareRadar }: RadarViewProps) {
   const { lat, lon, timezone } = forecast.location;
   const regionKey: 'conus' | 'alaska' | 'hawaii' | 'carib' =
     forecast.radar.mode === 'conus' ? 'conus' : (forecast.radar.mrmsRegion ?? 'hawaii');
@@ -145,6 +148,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
 
   const [mapReady, setMapReady] = useState(false);
 
+  const sectionRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -1025,8 +1029,44 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   const showGusts =
     displayWind !== null && displayWind.gustMph - displayWind.speedMph >= 3;
 
+  const handleShareSnapshot = () => {
+    const map = mapRef.current;
+    if (!map || !onShareRadar) return;
+    const frameLabel =
+      mapMode === 'wind'
+        ? windFrameLabel
+        : currentFrame.offsetMinutes === 0
+          ? `${currentFrame.label} (Live)`
+          : `${currentFrame.label} (${currentFrame.offsetMinutes > 0 ? `+${currentFrame.offsetMinutes}m` : `${currentFrame.offsetMinutes}m`})`;
+    const lightningSummary = nearestLightning
+      ? `Lightning ${formatLightningDistance(nearestLightning.distanceMiles, units)} ${nearestLightning.compass}`
+      : null;
+
+    map.once('render', () => {
+      const overlayCanvas =
+        mapMode === 'wind'
+          ? (sectionRef.current?.querySelector<HTMLCanvasElement>(
+              'canvas:not(.maplibregl-canvas)',
+            ) ?? null)
+          : null;
+      const pin = map.project([lon, lat]);
+      onShareRadar({
+        mapCanvas: map.getCanvas(),
+        overlayCanvas,
+        pinScreenPos: { x: pin.x, y: pin.y },
+        forecast,
+        units,
+        mapMode,
+        frameLabel,
+        lightningSummary,
+      });
+    });
+    map.triggerRepaint();
+  };
+
   return (
     <section
+      ref={sectionRef}
       aria-label={mapMode === 'wind' ? 'Interactive animated wind map' : 'Interactive weather radar'}
       className="relative flex h-[calc(100dvh-10.5rem)] min-h-[26rem] w-full flex-col overflow-hidden rounded-2xl border"
       style={{ borderColor: 'var(--border-hairline)' }}
@@ -1259,6 +1299,19 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
             aria-hidden="true"
           />
         </button>
+
+        {onShareRadar && (
+          <button
+            type="button"
+            onClick={handleShareSnapshot}
+            disabled={!mapReady}
+            aria-label={mapMode === 'wind' ? 'Share wind map image' : 'Share radar image'}
+            title={mapMode === 'wind' ? 'Share wind map snapshot' : 'Share radar snapshot'}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-950/80 text-slate-100 backdrop-blur-md shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Share2 size={15} aria-hidden="true" />
+          </button>
+        )}
 
         {mapMode === 'radar' && (
           <button

@@ -1,5 +1,6 @@
 import type {
   ForecastResponse,
+  PushAlertPreferences,
   RadarMapMode,
   RadarPaletteId,
   SavedLocation,
@@ -21,6 +22,10 @@ const KEYS = {
   radarLightning: 'publicsky:radar-lightning:v1',
   radarMode: 'publicsky:radar-mode:v1',
   dismissedAlerts: 'publicsky:dismissed-alerts:v1',
+  pushEnabled: 'publicsky:push-enabled:v1',
+  pushPrefs: 'publicsky:push-prefs:v1',
+  visitCount: 'publicsky:visit-count:v1',
+  installDismissedAt: 'publicsky:install-dismissed-at:v1',
 };
 
 export const DEFAULT_US_LOCATIONS: SavedLocation[] = [
@@ -276,5 +281,95 @@ export function applyTextSizePreference(pref: TextSizePreference): void {
     }
   } catch {
     // ignore storage errors; attribute is still applied to DOM
+  }
+}
+
+export const DEFAULT_PUSH_PREFERENCES: PushAlertPreferences = {
+  rainAlerts: true,
+  severeAlerts: true,
+  quietStartHour: 22,
+  quietEndHour: 7,
+};
+
+export function loadPushEnabled(): boolean {
+  try {
+    return localStorage.getItem(KEYS.pushEnabled) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function savePushEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(KEYS.pushEnabled, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPushPreferences(): PushAlertPreferences {
+  try {
+    const raw = localStorage.getItem(KEYS.pushPrefs);
+    if (!raw) return DEFAULT_PUSH_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<PushAlertPreferences>;
+    return {
+      rainAlerts: parsed.rainAlerts !== false,
+      severeAlerts: parsed.severeAlerts !== false,
+      quietStartHour:
+        typeof parsed.quietStartHour === 'number' ? parsed.quietStartHour : null,
+      quietEndHour: typeof parsed.quietEndHour === 'number' ? parsed.quietEndHour : null,
+    };
+  } catch {
+    return DEFAULT_PUSH_PREFERENCES;
+  }
+}
+
+export function savePushPreferences(prefs: PushAlertPreferences): void {
+  try {
+    localStorage.setItem(KEYS.pushPrefs, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+const SESSION_VISIT_KEY = 'publicsky:session-counted:v1';
+
+/**
+ * Increment visit counter once per browser session so returning users can be shown
+ * a gentle "Add to Home Screen" prompt on their 2nd+ visit.
+ */
+export function recordAndLoadVisitCount(): number {
+  try {
+    const prev = Number(localStorage.getItem(KEYS.visitCount) ?? '0');
+    const safePrev = Number.isFinite(prev) && prev >= 0 ? Math.floor(prev) : 0;
+    if (sessionStorage.getItem(SESSION_VISIT_KEY) === '1') {
+      return Math.max(1, safePrev);
+    }
+    const next = safePrev + 1;
+    localStorage.setItem(KEYS.visitCount, String(next));
+    sessionStorage.setItem(SESSION_VISIT_KEY, '1');
+    return next;
+  } catch {
+    return 1;
+  }
+}
+
+export function isInstallPromptDismissed(nowMs = Date.now(), cooldownDays = 30): boolean {
+  try {
+    const raw = localStorage.getItem(KEYS.installDismissedAt);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts)) return false;
+    return nowMs - ts < cooldownDays * 86_400_000;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissInstallPrompt(nowMs = Date.now()): void {
+  try {
+    localStorage.setItem(KEYS.installDismissedAt, String(nowMs));
+  } catch {
+    // ignore
   }
 }

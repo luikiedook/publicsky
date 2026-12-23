@@ -7,11 +7,16 @@ import { fetchNwsBundle } from './services/nws';
 import { fetchOpenMeteoForecast, fetchOpenMeteoHistory } from './services/openMeteo';
 import { fetchRadarManifest, normalizeMrmsRegion } from './services/radarManifest';
 import { fetchLightningFlashes } from './services/lightning';
+import { handlePushRequest, runScheduledPushChecks } from './services/pushAlerts';
 import { fetchWindField, snapWindBounds } from './services/windField';
 
 export interface Env {
   ASSETS?: Fetcher;
+  PUSH_DB?: D1Database;
   NWS_USER_AGENT?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_JWK?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const DEFAULT_UA = 'PublicSky/1.0 (https://github.com/luikiedook/publicsky; PublicSky US Weather PWA)';
@@ -382,6 +387,11 @@ export default {
       if (!isAllowedApiOrigin(origin, url.origin)) {
         return jsonResponse({ error: 'Cross-origin API requests are not permitted.' }, 403);
       }
+
+      if (url.pathname.startsWith('/api/push/')) {
+        return handlePushRequest(request, env, jsonResponse);
+      }
+
       if (request.method !== 'GET') {
         return jsonResponse({ error: 'Method not allowed.' }, 405);
       }
@@ -415,5 +425,9 @@ export default {
     }
 
     return new Response('Not Found', { status: 404, headers: SECURITY_HEADERS });
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runScheduledPushChecks(env));
   },
 };

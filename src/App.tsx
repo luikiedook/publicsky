@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  BellRing,
   CloudSun,
   History,
   Loader2,
@@ -14,42 +16,52 @@ import {
 import { hasMovedSignificantly } from '../shared/geo';
 import type {
   ForecastResponse,
+  PushAlertPreferences,
   SavedLocation,
   TextSizePreference,
   ThemePreference,
   UnitSystem,
 } from '../shared/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PushAlertsDialog } from './features/alerts/PushAlertsDialog';
 import { AlertBanner } from './features/forecast/AlertBanner';
 import { DailyForecast } from './features/forecast/DailyForecast';
 import { HeroCurrent } from './features/forecast/HeroCurrent';
 import { HourlyTimeline } from './features/forecast/HourlyTimeline';
+import { LazyRadarPreview } from './features/forecast/LazyRadarPreview';
 import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
 import { NextHourPrecip } from './features/forecast/NextHourPrecip';
 import { LocationDialog } from './features/locations/LocationDialog';
+import { InstallPromptBanner } from './features/onboarding/InstallPromptBanner';
+import { WelcomeScreen } from './features/onboarding/WelcomeScreen';
 import { SettingsDialog } from './features/settings/SettingsDialog';
+import { ShareCardDialog } from './features/share/ShareCardDialog';
+import {
+  renderForecastShareCard,
+  renderRadarShareCard,
+  type RadarSnapshotInput,
+  type ShareCardArtifact,
+} from './features/share/shareCardRenderer';
 import { TimeMachineView } from './features/timemachine/TimeMachineView';
 
-const RadarPreviewCard = lazy(() =>
-  import('./features/forecast/RadarPreviewCard').then((m) => ({
-    default: m.RadarPreviewCard,
-  })),
-);
 const RadarView = lazy(() =>
   import('./features/radar/RadarView').then((m) => ({
     default: m.RadarView,
   })),
 );
-import { ApiError, fetchForecast, parseLocationFromUrl } from './lib/api';
+import { ApiError, buildShareUrl, fetchForecast, parseLocationFromUrl } from './lib/api';
 import { DONATION_LABEL, DONATION_URL } from './lib/config';
 import { formatGeolocationError, formatRelativeAge, isIosDevice } from './lib/format';
 import { isForecastStale } from './lib/freshness';
+import { syncActivePushSubscription } from './lib/pushClient';
 import {
   applyTextSizePreference,
   applyThemePreference,
   hasChosenLocation,
   loadActiveLocation,
   loadLastForecast,
+  loadPushEnabled,
+  loadPushPreferences,
   loadSavedLocations,
   loadTextSizePreference,
   loadThemePreference,
@@ -57,9 +69,12 @@ import {
   markLocationChosen,
   saveActiveLocation,
   saveLastForecast,
+  savePushEnabled,
+  savePushPreferences,
   saveSavedLocations,
   saveUnits,
 } from './lib/storage';
+import { useInstallPrompt } from './lib/useInstallPrompt';
 
 type TabId = 'forecast' | 'radar' | 'timemachine';
 
@@ -103,13 +118,23 @@ export function App() {
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
+  const [pushDialogOpen, setPushDialogOpen] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState<boolean>(() => loadPushEnabled());
+  const [pushPrefs, setPushPrefs] = useState<PushAlertPreferences>(() => loadPushPreferences());
+  const lastPushSyncSigRef = useRef<string>('');
+
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareArtifact, setShareArtifact] = useState<ShareCardArtifact | null>(null);
 
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
-  const [showFirstVisitGps, setShowFirstVisitGps] = useState<boolean>(
+  const [showWelcome, setShowWelcome] = useState<boolean>(
     () => !parseLocationFromUrl() && !hasChosenLocation(),
   );
 
+  const installPrompt = useInstallPrompt(!showWelcome);
   const resolvedDark = theme === 'dark' || (theme === 'system' && systemDark);
 
   // Track OS color scheme changes & cross-tab storage sync (Modern Web Guidance)
@@ -263,7 +288,7 @@ export function App() {
               isCurrentLocation: true,
             };
             markLocationChosen();
-            setShowFirstVisitGps(false);
+            setShowWelcome(false);
             setGpsError(null);
             setActiveLocation(loc);
           } else if (forceForecastRefresh) {
@@ -431,8 +456,13 @@ export function App() {
     }
   }, [activeTab, refreshIfStale]);
 
-  // Load forecast whenever active location changes & keep URL synced
+  // Load forecast whenever active location changes & keep URL synced (deferred during first-visit welcome)
   useEffect(() => {
+    if (showWelcome) {
+      setLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     saveActiveLocation(activeLocation);
 
@@ -456,7 +486,33 @@ export function App() {
 
     void loadWeather(activeLocation, { signal: controller.signal });
     return () => controller.abort();
-  }, [activeLocation, loadWeather]);
+  }, [activeLocation, loadWeather, showWelcome]);
+
+  // Keep push alert coordinates synced whenever location or units change while alerts are active
+  useEffect(() => {
+    if (!pushEnabled || !forecast) return;
+    const { lat, lon, name, timezone } = forecast.location;
+    const sig = `${lat.toFixed(3)},${lon.toFixed(3)},${name},${units},${pushPrefs.rainAlerts},${pushPrefs.severeAlerts},${pushPrefs.quietStartHour},${pushPrefs.quietEndHour}`;
+    if (lastPushSyncSigRef.current === sig) return;
+    lastPushSyncSigRef.current = sig;
+    void syncActivePushSubscription({
+      lat,
+      lon,
+      locationName: name,
+      timezone,
+      units,
+      preferences: pushPrefs,
+    });
+  }, [pushEnabled, forecast, units, pushPrefs]);
+
+  // Revoke generated PNG blob URLs when replaced or unmounted
+  useEffect(() => {
+    return () => {
+      if (shareArtifact?.previewUrl) {
+        URL.revokeObjectURL(shareArtifact.previewUrl);
+      }
+    };
+  }, [shareArtifact]);
 
   const handleAddSavedLocation = (loc: SavedLocation) => {
     setSavedLocations((prev) => {
@@ -480,13 +536,61 @@ export function App() {
 
   const handleSelectLocation = (loc: SavedLocation) => {
     markLocationChosen();
-    setShowFirstVisitGps(false);
+    setShowWelcome(false);
     setActiveLocation(loc);
   };
 
-  const handleDismissFirstVisitGps = () => {
-    markLocationChosen();
-    setShowFirstVisitGps(false);
+  const handleWelcomePickLocation = (loc: SavedLocation) => {
+    handleAddSavedLocation(loc);
+    handleSelectLocation(loc);
+  };
+
+  const handlePushStateChange = useCallback((enabled: boolean, prefs: PushAlertPreferences) => {
+    setPushEnabled(enabled);
+    setPushPrefs(prefs);
+    savePushEnabled(enabled);
+    savePushPreferences(prefs);
+  }, []);
+
+  const handleShareForecast = async () => {
+    if (!forecast) return;
+    setShareDialogOpen(true);
+    setShareLoading(true);
+    setShareError(null);
+    setShareArtifact(null);
+    try {
+      const artifact = await renderForecastShareCard(forecast, units);
+      setShareArtifact(artifact);
+    } catch (err: unknown) {
+      setShareError(err instanceof Error ? err.message : 'Unable to generate forecast image.');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
+  const handleShareRadar = async (snapshot: RadarSnapshotInput) => {
+    setShareDialogOpen(true);
+    setShareLoading(true);
+    setShareError(null);
+    setShareArtifact(null);
+    try {
+      const artifact = await renderRadarShareCard(snapshot);
+      setShareArtifact(artifact);
+    } catch {
+      // Fallback gracefully to the Forecast card if a third-party map tile blocks canvas export
+      if (forecast) {
+        try {
+          const fallback = await renderForecastShareCard(forecast, units);
+          setShareArtifact(fallback);
+        } catch (err: unknown) {
+          setShareError(err instanceof Error ? err.message : 'Unable to export radar snapshot.');
+        }
+      } else {
+        setShareError('Unable to export radar snapshot from this browser.');
+      }
+    } finally {
+      setShareLoading(false);
+    }
   };
 
   const handleUseCurrentGps = (onSuccess?: () => void) => {
@@ -542,88 +646,124 @@ export function App() {
               height={26}
               className="rounded-md shrink-0"
             />
-            <button
-              type="button"
-              onClick={() => setLocationDialogOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors hover:opacity-85 min-w-0"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-hairline)',
-              }}
-              aria-label={`Change location, currently ${locationDisplayName}${activeLocation.isCurrentLocation ? ' (following GPS)' : ''}`}
-              title={
-                activeLocation.isCurrentLocation
-                  ? 'Following your current location automatically'
-                  : 'Change location'
-              }
-            >
-              {activeLocation.isCurrentLocation ? (
-                <Navigation
-                  size={13}
-                  fill="currentColor"
-                  style={{ color: 'var(--accent)' }}
-                  className="shrink-0"
-                  aria-hidden="true"
-                />
-              ) : (
-                <MapPin size={14} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
-              )}
-              <span className="truncate max-w-[11rem] sm:max-w-[16rem]">{locationDisplayName}</span>
-            </button>
+            {showWelcome ? (
+              <span className="text-sm font-bold tracking-tight">PublicSky</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLocationDialogOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors hover:opacity-85 min-w-0"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+                aria-label={`Change location, currently ${locationDisplayName}${activeLocation.isCurrentLocation ? ' (following GPS)' : ''}`}
+                title={
+                  activeLocation.isCurrentLocation
+                    ? 'Following your current location automatically'
+                    : 'Change location'
+                }
+              >
+                {activeLocation.isCurrentLocation ? (
+                  <Navigation
+                    size={13}
+                    fill="currentColor"
+                    style={{ color: 'var(--accent)' }}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <MapPin size={14} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate max-w-[11rem] sm:max-w-[16rem]">{locationDisplayName}</span>
+              </button>
+            )}
           </div>
 
           {/* Desktop inline tabs */}
-          <nav aria-label="Primary navigation" className="hidden items-center gap-1 sm:flex">
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          {!showWelcome && (
+            <nav aria-label="Primary navigation" className="hidden items-center gap-1 sm:flex">
+              {navItems.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
           {/* Header controls */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              disabled={refreshing || loading}
-              aria-label={
-                activeLocation.isCurrentLocation
-                  ? 'Update location and refresh weather forecast'
-                  : 'Refresh weather forecast'
-              }
-              title={
-                activeLocation.isCurrentLocation
-                  ? 'Update location & refresh forecast'
-                  : 'Refresh forecast'
-              }
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <RefreshCw
-                size={15}
-                className={refreshing ? 'animate-spin' : ''}
-                aria-hidden="true"
-              />
-            </button>
+            {!showWelcome && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPushDialogOpen(true)}
+                  aria-label={pushEnabled ? 'Manage push weather alerts (active)' : 'Enable rain and severe weather push alerts'}
+                  title={pushEnabled ? 'Push alerts active' : 'Rain & severe push alerts'}
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80"
+                  style={{
+                    backgroundColor: pushEnabled ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-surface)',
+                    border: pushEnabled
+                      ? '1px solid rgba(16, 185, 129, 0.38)'
+                      : '1px solid var(--border-hairline)',
+                    color: pushEnabled ? '#34d399' : 'var(--text-secondary)',
+                  }}
+                >
+                  {pushEnabled ? (
+                    <BellRing size={15} aria-hidden="true" />
+                  ) : (
+                    <Bell size={15} aria-hidden="true" />
+                  )}
+                  {pushEnabled && (
+                    <span
+                      className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={refreshing || loading}
+                  aria-label={
+                    activeLocation.isCurrentLocation
+                      ? 'Update location and refresh weather forecast'
+                      : 'Refresh weather forecast'
+                  }
+                  title={
+                    activeLocation.isCurrentLocation
+                      ? 'Update location & refresh forecast'
+                      : 'Refresh forecast'
+                  }
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <RefreshCw
+                    size={15}
+                    className={refreshing ? 'animate-spin' : ''}
+                    aria-hidden="true"
+                  />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setSettingsDialogOpen(true)}
@@ -660,7 +800,14 @@ export function App() {
           </div>
         )}
 
-        {loading && !forecast ? (
+        {showWelcome ? (
+          <WelcomeScreen
+            onUseCurrentGps={() => handleUseCurrentGps()}
+            onPickLocation={handleWelcomePickLocation}
+            gpsLoading={gpsLoading}
+            gpsError={gpsError}
+          />
+        ) : loading && !forecast ? (
           <div className="ps-card flex flex-col items-center justify-center gap-3 p-14 text-center">
             <Loader2 size={26} className="animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
             <p className="text-sm font-medium">Fetching NOAA/NWS, HRRR &amp; NEXRAD data…</p>
@@ -697,63 +844,13 @@ export function App() {
           <>
             {activeTab === 'forecast' && (
               <div className="space-y-4">
-                {showFirstVisitGps && (
-                  <div
-                    role="region"
-                    aria-label="Set your local weather"
-                    className="ps-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Navigation
-                        size={15}
-                        style={{ color: 'var(--accent)' }}
-                        className="shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span style={{ color: 'var(--text-secondary)' }}>
-                        Showing <strong style={{ color: 'var(--text-primary)' }}>{locationDisplayName}</strong> by default. Want your local forecast?
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleUseCurrentGps()}
-                        disabled={gpsLoading}
-                        className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-opacity hover:opacity-85 disabled:opacity-60"
-                        style={{
-                          backgroundColor: 'var(--accent-soft)',
-                          color: 'var(--accent)',
-                        }}
-                      >
-                        {gpsLoading ? (
-                          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Navigation size={12} aria-hidden="true" />
-                        )}
-                        <span>Use my location</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLocationDialogOpen(true)}
-                        className="rounded-full px-2.5 py-1 font-medium transition-opacity hover:opacity-80"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-subtle)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        Search
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDismissFirstVisitGps}
-                        aria-label="Dismiss location prompt"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:opacity-80"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
+                {installPrompt.shouldShowBanner && (
+                  <InstallPromptBanner
+                    canInstallNative={installPrompt.canInstallNative}
+                    isIosInstallable={installPrompt.isIosInstallable}
+                    onTriggerNativeInstall={installPrompt.triggerNativeInstall}
+                    onDismiss={installPrompt.dismissBanner}
+                  />
                 )}
 
                 {gpsError && (
@@ -783,33 +880,17 @@ export function App() {
                   forecast={forecast}
                   units={units}
                   onOpenModelCompare={() => setModelDialogOpen(true)}
+                  onShareForecast={() => void handleShareForecast()}
                 />
 
                 <NextHourPrecip nextHour={forecast.nextHour} units={units} />
 
-                <ErrorBoundary
-                  compact
+                <LazyRadarPreview
+                  forecast={forecast}
+                  resolvedDark={resolvedDark}
                   resetKey={`${activeLocation.id}-${resolvedDark}`}
-                  fallbackTitle="Live radar preview unavailable"
-                  fallbackMessage="Your browser may have WebGL disabled. Forecast, hourly, and Time Machine data continue to work normally."
-                >
-                  <Suspense
-                    fallback={
-                      <div
-                        className="ps-card flex h-44 items-center justify-center text-xs sm:h-52"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        Loading live radar preview…
-                      </div>
-                    }
-                  >
-                    <RadarPreviewCard
-                      forecast={forecast}
-                      resolvedDark={resolvedDark}
-                      onOpenFullRadar={() => setActiveTab('radar')}
-                    />
-                  </Suspense>
-                </ErrorBoundary>
+                  onOpenFullRadar={() => setActiveTab('radar')}
+                />
 
                 <HourlyTimeline hourly={forecast.hourly} units={units} />
 
@@ -882,7 +963,12 @@ export function App() {
                     </div>
                   }
                 >
-                  <RadarView forecast={forecast} units={units} resolvedDark={resolvedDark} />
+                  <RadarView
+                    forecast={forecast}
+                    units={units}
+                    resolvedDark={resolvedDark}
+                    onShareRadar={(snap) => void handleShareRadar(snap)}
+                  />
                 </Suspense>
               </ErrorBoundary>
             )}
@@ -900,37 +986,39 @@ export function App() {
       </main>
 
       {/* Mobile bottom tab bar */}
-      <nav
-        aria-label="Mobile navigation"
-        className="bottom-nav-safe fixed inset-x-0 bottom-0 z-30 backdrop-blur-md sm:hidden"
-        style={{
-          backgroundColor: resolvedDark
-            ? 'rgba(9, 16, 29, 0.92)'
-            : 'rgba(255, 255, 255, 0.92)',
-          borderTop: '1px solid var(--border-hairline)',
-        }}
-      >
-        <div className="mx-auto grid min-h-16 max-w-md grid-cols-3 py-1.5">
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className="flex flex-col items-center justify-center gap-1 text-2xs font-semibold transition-colors"
-                style={{
-                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {!showWelcome && (
+        <nav
+          aria-label="Mobile navigation"
+          className="bottom-nav-safe fixed inset-x-0 bottom-0 z-30 backdrop-blur-md sm:hidden"
+          style={{
+            backgroundColor: resolvedDark
+              ? 'rgba(9, 16, 29, 0.92)'
+              : 'rgba(255, 255, 255, 0.92)',
+            borderTop: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div className="mx-auto grid min-h-16 max-w-md grid-cols-3 py-1.5">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className="flex flex-col items-center justify-center gap-1 text-2xs font-semibold transition-colors"
+                  style={{
+                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Native <dialog> Modals */}
       <LocationDialog
@@ -957,6 +1045,37 @@ export function App() {
         onChangeTheme={handleChangeTheme}
         textSize={textSize}
         onChangeTextSize={handleChangeTextSize}
+        pushEnabled={pushEnabled}
+        onOpenPushAlerts={() => setPushDialogOpen(true)}
+        canInstallNative={installPrompt.canInstallNative}
+        onTriggerNativeInstall={installPrompt.triggerNativeInstall}
+      />
+
+      <PushAlertsDialog
+        open={pushDialogOpen}
+        onClose={() => setPushDialogOpen(false)}
+        locationName={locationDisplayName}
+        isFollowingGps={Boolean(activeLocation.isCurrentLocation)}
+        lat={forecast?.location.lat ?? activeLocation.lat}
+        lon={forecast?.location.lon ?? activeLocation.lon}
+        timezone={forecast?.location.timezone ?? 'America/Chicago'}
+        units={units}
+        pushEnabled={pushEnabled}
+        preferences={pushPrefs}
+        onPushStateChange={handlePushStateChange}
+      />
+
+      <ShareCardDialog
+        open={shareDialogOpen}
+        onClose={() => setShareDialogOpen(false)}
+        artifact={shareArtifact}
+        loading={shareLoading}
+        error={shareError}
+        shareUrl={buildShareUrl(
+          activeLocation.isCurrentLocation
+            ? { ...activeLocation, name: locationDisplayName, state: null }
+            : activeLocation,
+        )}
       />
 
       {forecast && (

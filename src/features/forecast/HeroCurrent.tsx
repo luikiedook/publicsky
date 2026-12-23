@@ -1,4 +1,4 @@
-import { CheckCircle2, Compass, Droplets, Eye, Gauge, Layers, Sun, Wind } from 'lucide-react';
+import { CheckCircle2, Compass, Droplets, Eye, Gauge, Layers, Share2, Sun, Wind } from 'lucide-react';
 import type { ForecastResponse, UnitSystem } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import { WeatherIcon } from '../../components/WeatherIcon';
@@ -14,9 +14,15 @@ interface HeroCurrentProps {
   forecast: ForecastResponse;
   units: UnitSystem;
   onOpenModelCompare: () => void;
+  onShareForecast: () => void;
 }
 
-export function HeroCurrent({ forecast, units, onOpenModelCompare }: HeroCurrentProps) {
+export function HeroCurrent({
+  forecast,
+  units,
+  onOpenModelCompare,
+  onShareForecast,
+}: HeroCurrentProps) {
   const { current, daily, confidence, degradedNws } = forecast;
   const today = daily[0];
 
@@ -75,25 +81,42 @@ export function HeroCurrent({ forecast, units, onOpenModelCompare }: HeroCurrent
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenModelCompare}
-          className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
-          style={{
-            backgroundColor: badgeTone.bg,
-            border: `1px solid ${badgeTone.border}`,
-            color: 'var(--text-primary)',
-          }}
-          title="Compare NWS, HRRR, NBM, and ECMWF models"
-        >
-          <span
-            className="h-2 w-2 rounded-full shrink-0"
-            style={{ backgroundColor: badgeTone.dot }}
-            aria-hidden="true"
-          />
-          <span>{confidence.label}</span>
-          <Layers size={13} style={{ color: 'var(--text-secondary)' }} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenModelCompare}
+            className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
+            style={{
+              backgroundColor: badgeTone.bg,
+              border: `1px solid ${badgeTone.border}`,
+              color: 'var(--text-primary)',
+            }}
+            title="Compare NWS, HRRR, NBM, and ECMWF models"
+          >
+            <span
+              className="h-2 w-2 rounded-full shrink-0"
+              style={{ backgroundColor: badgeTone.dot }}
+              aria-hidden="true"
+            />
+            <span>{confidence.label}</span>
+            <Layers size={13} style={{ color: 'var(--text-secondary)' }} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onShareForecast}
+            aria-label="Share forecast image card"
+            title="Share forecast card"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-80"
+            style={{
+              backgroundColor: 'var(--bg-surface-subtle)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Share2 size={14} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <p className="mt-4 text-base font-medium leading-snug">{forecast.headline}</p>

@@ -10,8 +10,11 @@ Live app: [publicsky.app](https://publicsky.app) · Created by [@Luikiedook](htt
 - **Multi-Model Accuracy & Transparency:** Blends official **NOAA/NWS** 2.5 km human-refined forecasts, **ASOS/AWOS** station observations, **HRRR**, **NBM**, and **ECMWF IFS**, with a subtle confidence pill that opens a side-by-side model comparison chart.
 - **Animated Dark Sky–Style Radar, Wind & Lightning:** MapLibre GL JS on OpenFreeMap (`dark` / `positron`) with smooth 512px **LibreWXR** MRMS radar + haze-filtered GOES clouds (with automatic **NOAA OpenGeo MRMS** fallback), a Windy-style 60fps animated 24-hour **Wind** view, and a toggleable live **Lightning** tracker combining **NOAA GOES-19/18 GLM** individual flashes and **NOAA nowCOAST NLDN** strike density.
 - **Time Machine (1940–Present):** Historical daily summaries, 24-hour temperature/precipitation/wind charts, and live **Today vs. Selected Date** deltas powered by Open-Meteo ERA5 / ERA5-Land archives.
-- **Official NWS Alerts:** Expandable severe weather watches, warnings, and advisories.
-- **Privacy-First & Installable Android PWA:** No accounts, no ads, local saved locations, shareable URLs, auto dark/light theme, PNG + maskable PWA icons, and offline forecast caching.
+- **Push Alerts (Rain & NWS Severe Weather):** Opt-in, account-free Web Push alerts for iOS 16.4+ (installed PWA) and Android/Desktop — Dark Sky–style next-hour rain heads-up ("Light rain starting in about 15 min") and official NWS severe warnings, powered by Cloudflare D1 + a 5-minute Cron Trigger with zero-dependency Web Crypto RFC 8291/8292 encryption.
+- **Shareable Forecast & Radar Cards:** One-tap high-DPI PNG image cards of today's forecast, next-hour rain curve, or live radar/wind snapshot for texting or posting via the native share sheet.
+- **Fast First Load & Friendly Onboarding:** First-visit welcome screen with instant GPS & city/ZIP search, gentle Add to Home Screen prompts for returning visitors, and viewport-deferred MapLibre GL loading so initial page render stays lightweight.
+- **Official NWS Alerts:** Expandable & dismissible severe weather watches, warnings, and advisories.
+- **Privacy-First & Installable PWA:** No accounts, no ads, local saved locations, shareable URLs, dynamic text sizing, auto dark/light theme, PNG + maskable PWA icons, and offline forecast caching.
 
 ## Local Development
 

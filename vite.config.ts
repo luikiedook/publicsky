@@ -19,6 +19,7 @@ export default defineConfig({
         'icon-maskable-512.png',
         'apple-touch-icon.png',
         'og-image.png',
+        'push-sw.js',
       ],
       manifest: {
         name: 'PublicSky Weather',
@@ -59,9 +60,25 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/maplibre-*'],
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/assets/maplibre-'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'publicsky-maplibre-cache',
+              expiration: {
+                maxEntries: 6,
+                maxAgeSeconds: 60 * 60 * 24 * 60,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/forecast'),
             handler: 'NetworkFirst',

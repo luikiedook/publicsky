@@ -11,7 +11,23 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  "d1_databases": [
+    {
+      "binding": "PUSH_DB",
+      "database_name": "publicsky-push",
+      "database_id": "82b95876-97cc-426d-9318-00453326c2c2"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+  },
   "vars": {
-    "NWS_USER_AGENT": "PublicSky/1.0 (https://github.com/luikiedook/publicsky; PublicSky US Weather PWA)"
+    "NWS_USER_AGENT": "PublicSky/1.0 (https://github.com/luikiedook/publicsky; PublicSky US Weather PWA)",
+    "VAPID_SUBJECT": "mailto:alerts@publicsky.app"
   }
 }

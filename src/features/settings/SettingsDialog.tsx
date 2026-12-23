@@ -1,4 +1,4 @@
-import { ExternalLink, Heart, Monitor, Moon, Sun } from 'lucide-react';
+import { Bell, BellRing, Download, ExternalLink, Heart, Monitor, Moon, Sun } from 'lucide-react';
 import type { TextSizePreference, ThemePreference, UnitSystem } from '../../../shared/types';
 import { ModalDialog } from '../../components/ModalDialog';
 import { DONATION_LABEL, DONATION_URL } from '../../lib/config';
@@ -13,6 +13,10 @@ interface SettingsDialogProps {
   onChangeTheme: (theme: ThemePreference) => void;
   textSize: TextSizePreference;
   onChangeTextSize: (size: TextSizePreference) => void;
+  pushEnabled: boolean;
+  onOpenPushAlerts: () => void;
+  canInstallNative: boolean;
+  onTriggerNativeInstall: () => Promise<boolean>;
 }
 
 export function SettingsDialog({
@@ -25,6 +29,10 @@ export function SettingsDialog({
   onChangeTheme,
   textSize,
   onChangeTextSize,
+  pushEnabled,
+  onOpenPushAlerts,
+  canInstallNative,
+  onTriggerNativeInstall,
 }: SettingsDialogProps) {
   const themeOptions: Array<{
     id: ThemePreference;
@@ -164,6 +172,78 @@ export function SettingsDialog({
               );
             })}
           </div>
+        </div>
+
+        {/* Push alerts & PWA install shortcuts */}
+        <div className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
+            Alerts &amp; App
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenPushAlerts();
+            }}
+            className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--bg-surface-subtle)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {pushEnabled ? (
+                <BellRing size={16} className="shrink-0 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Bell size={16} className="shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">Rain &amp; Severe Weather Push Alerts</div>
+                <div className="text-2xs" style={{ color: 'var(--text-secondary)' }}>
+                  {pushEnabled
+                    ? 'Active · tap to customize or send a test alert'
+                    : 'Get heads-up rain alerts & NWS warnings'}
+                </div>
+              </div>
+            </div>
+            <span
+              className="shrink-0 rounded-full px-2.5 py-0.5 text-2xs font-semibold"
+              style={{
+                backgroundColor: pushEnabled ? 'rgba(16, 185, 129, 0.16)' : 'var(--accent-soft)',
+                color: pushEnabled ? '#34d399' : 'var(--accent)',
+              }}
+            >
+              {pushEnabled ? 'On' : 'Configure'}
+            </span>
+          </button>
+
+          {canInstallNative && (
+            <button
+              type="button"
+              onClick={() => void onTriggerNativeInstall()}
+              className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--bg-surface-subtle)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Download size={16} className="shrink-0" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold">Install PublicSky App</div>
+                  <div className="text-2xs" style={{ color: 'var(--text-secondary)' }}>
+                    Add to your home screen for instant launches
+                  </div>
+                </div>
+              </div>
+              <span
+                className="shrink-0 rounded-full px-2.5 py-0.5 text-2xs font-semibold"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                Install
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Subtle voluntary donation support */}

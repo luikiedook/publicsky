@@ -310,3 +310,39 @@ export interface HistoryResponse {
   };
   hourly: HistoryHourlyPoint[];
 }
+
+export interface PushAlertPreferences {
+  rainAlerts: boolean;
+  severeAlerts: boolean;
+  quietStartHour: number | null;
+  quietEndHour: number | null;
+}
+
+export interface PushSubscriptionKeys {
+  p256dh: string;
+  auth: string;
+}
+
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: PushSubscriptionKeys;
+}
+
+export interface PushSubscribeRequest {
+  subscription: PushSubscriptionInput;
+  lat: number;
+  lon: number;
+  locationName: string;
+  timezone: string;
+  units: UnitSystem;
+  preferences: PushAlertPreferences;
+}
+
+export interface PushNotificationPayload {
+  title: string;
+  body: string;
+  tag: string;
+  url: string;
+  kind: 'rain' | 'severe' | 'test';
+  urgency: 'normal' | 'high';
+}
