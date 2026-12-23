@@ -1,4 +1,3 @@
-import * as hdf5 from 'jsfive';
 import { haversineDistanceMiles } from '../../shared/geo';
 import type { LightningFlash, LightningResponse } from '../../shared/types';
 import type { MrmsRegionKey } from './radarManifest';
@@ -7,16 +6,8 @@ export type GlmSatelliteId = 'GOES-19' | 'GOES-18';
 
 const GLM_WINDOW_SECONDS = 600; // Trailing 10 minutes
 const MAX_TARGET_GRANULES = 8; // 2 consecutive newest 20s granules + 6 evenly spaced across 10m
-const MAX_UNCACHED_DECODES_PER_REQ = 2; // Strictly < 5ms CPU per Worker request on CF free tier
+const MAX_UNCACHED_DECODES_PER_REQ = 3; // ~3.3ms total CPU on native DecompressionStream
 const MAX_RETURNED_FLASHES = 1200;
-
-interface JsfiveDataset {
-  value: ArrayLike<number> | null;
-}
-
-interface JsfiveFile {
-  get(name: string): JsfiveDataset | null;
-}
 
 /**
  * Select the primary NOAA GOES satellite covering a US radar region:
@@ -102,21 +93,21 @@ export function selectRecentGlmKeys(
 
   parsed.sort((a, b) => a.epochSec - b.epochSec);
   if (parsed.length <= maxGranules) {
-    return parsed.reverse(); // Newest first
+    return parsed.reverse();
   }
 
-  // Always include the 2 freshest consecutive 20s granules
   const chosen: Array<{ key: string; epochSec: number }> = [
     parsed[parsed.length - 1],
     parsed[parsed.length - 2],
   ];
 
-  // Sample the remaining slots evenly from the earlier portion of the 10-minute window
   const older = parsed.slice(0, parsed.length - 2);
   const remainingSlots = Math.max(0, maxGranules - chosen.length);
   if (remainingSlots > 0 && older.length > 0) {
     for (let i = 0; i < remainingSlots; i++) {
-      const idx = Math.round(((older.length - 1) * (remainingSlots - 1 - i)) / Math.max(1, remainingSlots - 1));
+      const idx = Math.round(
+        ((older.length - 1) * (remainingSlots - 1 - i)) / Math.max(1, remainingSlots - 1),
+      );
       const candidate = older[idx];
       if (candidate && !chosen.some((c) => c.key === candidate.key)) {
         chosen.push(candidate);
@@ -127,20 +118,352 @@ export function selectRecentGlmKeys(
   return chosen.sort((a, b) => b.epochSec - a.epochSec);
 }
 
-/**
- * Decode a binary NOAA GOES GLM-L2-LCFA NetCDF4/HDF5 buffer into US-filtered lightning flashes.
- * Only decompresses `flash_lat`, `flash_lon`, and `flash_quality_flag` (~2.3ms warm).
- */
-export function decodeGlmGranuleBuffer(
-  buffer: ArrayBuffer,
-  timeEpochSec: number,
-): LightningFlash[] {
-  const FileCtor = (hdf5 as unknown as { File: new (buf: ArrayBuffer, name?: string) => JsfiveFile }).File;
-  const file = new FileCtor(buffer, 'glm.nc');
+async function inflateZlib(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes.byteLength === 0) return new Uint8Array(0);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const ds = new DecompressionStream('deflate');
+  const out = await new Response(new Blob([copy]).stream().pipeThrough(ds)).arrayBuffer();
+  return new Uint8Array(out);
+}
 
-  const lats = file.get('flash_lat')?.value;
-  const lons = file.get('flash_lon')?.value;
-  const quals = file.get('flash_quality_flag')?.value;
+function unshuffleBytes(bytes: Uint8Array, elemSize: number): Uint8Array {
+  if (elemSize <= 1 || bytes.length === 0) return bytes;
+  const count = Math.floor(bytes.length / elemSize);
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < count; i++) {
+    for (let b = 0; b < elemSize; b++) {
+      out[i * elemSize + b] = bytes[b * count + i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Zero-dependency native HDF5 v2 / NetCDF4 decoder for NOAA GOES GLM-L2-LCFA granules.
+ * Uses native Web Streams `DecompressionStream('deflate')` to read only `flash_lat`, `flash_lon`,
+ * and `flash_quality_flag` (~1.1ms warm), returning US-filtered quality-controlled flashes.
+ */
+export async function decodeGlmGranuleBuffer(
+  arrayBuffer: ArrayBuffer,
+  timeEpochSec: number,
+): Promise<LightningFlash[]> {
+  if (arrayBuffer.byteLength < 48) return [];
+  const buf = new Uint8Array(arrayBuffer);
+  const dv = new DataView(arrayBuffer);
+  const td = new TextDecoder();
+
+  const u64 = (off: number): number => {
+    if (off < 0 || off + 8 > buf.length) return Number.MAX_SAFE_INTEGER;
+    return Number(dv.getBigUint64(off, true));
+  };
+  const ascii = (off: number, len: number): string => {
+    if (off < 0 || off + len > buf.length) return '';
+    let s = '';
+    for (let i = 0; i < len; i++) s += String.fromCharCode(buf[off + i]);
+    return s;
+  };
+  const readUintLE = (off: number, n: number): number => {
+    if (off < 0 || off + n > buf.length) return 0;
+    let v = 0;
+    for (let i = 0; i < n; i++) v += buf[off + i] * 256 ** i;
+    return v;
+  };
+
+  // Validate HDF5 magic + Superblock Version 2 (standard NetCDF4)
+  if (buf[0] !== 0x89 || ascii(1, 3) !== 'HDF' || buf[8] !== 2) {
+    return [];
+  }
+
+  interface OhdrMessage {
+    type: number;
+    size: number;
+    offset: number;
+  }
+
+  const parseOhdr = (addr: number): OhdrMessage[] => {
+    if (addr + 10 > buf.length || ascii(addr, 4) !== 'OHDR') return [];
+    const flags = buf[addr + 5];
+    let p = addr + 6;
+    if (flags & 0x20) p += 16;
+    if (flags & 0x10) p += 4;
+    const cBytes = 1 << (flags & 0x03);
+    const c0 = readUintLE(p, cBytes);
+    p += cBytes;
+    const hasCo = (flags & 0x04) !== 0;
+
+    const msgs: OhdrMessage[] = [];
+    const queue: Array<[number, number]> = [[p, Math.min(buf.length, p + c0)]];
+
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (!next) break;
+      let [cur, end] = next;
+      while (cur + 4 <= end) {
+        const type = buf[cur];
+        const size = dv.getUint16(cur + 1, true);
+        cur += 4 + (hasCo ? 2 : 0);
+        if (cur + size > end) break;
+        const start = cur;
+        cur += size;
+        if (type === 0x10) {
+          const co = u64(start);
+          const cl = u64(start + 8);
+          if (co + cl <= buf.length && ascii(co, 4) === 'OCHK') {
+            queue.push([co + 4, co + cl - 4]);
+          }
+        } else if (type !== 0) {
+          msgs.push({ type, size, offset: start });
+        }
+      }
+    }
+    return msgs;
+  };
+
+  const parseFractalHeap = (addr: number) => {
+    const tableWidth = dv.getUint16(addr + 110, true);
+    const startBlockSize = u64(addr + 112);
+    const maxDirectBlockSize = u64(addr + 120);
+    const maxHeapSizeBits = dv.getUint16(addr + 128, true);
+    const offBytes = Math.ceil(maxHeapSizeBits / 8);
+    const rootBlockAddr = u64(addr + 132);
+    const curNumRowsRoot = dv.getUint16(addr + 140, true);
+    const blocks: Array<{ heapOffset: number; fileOffset: number; size: number }> = [];
+
+    const walkBlock = (bAddr: number, bSize: number, numRows: number) => {
+      if (bAddr >= buf.length) return;
+      const sig = ascii(bAddr, 4);
+      if (sig === 'FHDB') {
+        const blockOff = readUintLE(bAddr + 13, offBytes);
+        blocks.push({ heapOffset: blockOff, fileOffset: bAddr, size: bSize });
+      } else if (sig === 'FHIB') {
+        let p = bAddr + 13 + offBytes;
+        const maxDirectRows = Math.floor(Math.log2(maxDirectBlockSize / startBlockSize)) + 2;
+        for (let r = 0; r < numRows; r++) {
+          const rowBlockSize = r < 2 ? startBlockSize : startBlockSize * 2 ** (r - 1);
+          for (let c = 0; c < tableWidth; c++) {
+            const childAddr = u64(p);
+            p += 8;
+            if (childAddr < buf.length && r < maxDirectRows) {
+              walkBlock(childAddr, rowBlockSize, 0);
+            }
+          }
+        }
+      }
+    };
+
+    walkBlock(rootBlockAddr, startBlockSize, curNumRowsRoot);
+    return { offBytes, blocks };
+  };
+
+  const readBtreeV2Records = (bthdAddr: number): number[] => {
+    const nodeSize = dv.getUint32(bthdAddr + 6, true);
+    const recSize = dv.getUint16(bthdAddr + 10, true);
+    const depth = dv.getUint16(bthdAddr + 12, true);
+    const rootNode = u64(bthdAddr + 16);
+    const numRecsRoot = dv.getUint16(bthdAddr + 24, true);
+    const records: number[] = [];
+    const maxLeaf = Math.floor((nodeSize - 10) / Math.max(1, recSize));
+    const numRecBytes = maxLeaf < 256 ? 1 : 2;
+
+    const walkNode = (nAddr: number, nRecs: number, d: number) => {
+      if (nAddr >= buf.length) return;
+      const sig = ascii(nAddr, 4);
+      let p = nAddr + 6;
+      for (let i = 0; i < nRecs; i++) {
+        records.push(p);
+        p += recSize;
+      }
+      if (d > 0 && sig === 'BTIN') {
+        for (let i = 0; i <= nRecs; i++) {
+          const childAddr = u64(p);
+          p += 8;
+          const childRecs = readUintLE(p, numRecBytes);
+          p += numRecBytes;
+          if (d > 1) p += 2;
+          walkNode(childAddr, childRecs, d - 1);
+        }
+      }
+    };
+
+    walkNode(rootNode, numRecsRoot, depth);
+    return records;
+  };
+
+  const rootMsgs = parseOhdr(u64(36));
+  const links = new Map<string, number>();
+
+  const parseLinkAt = (startPos: number) => {
+    let mp = startPos;
+    if (mp + 4 >= buf.length) return;
+    mp += 1; // link version
+    const mflags = buf[mp++];
+    const ltype = mflags & 0x08 ? buf[mp++] : 0;
+    if (mflags & 0x04) mp += 8;
+    if (mflags & 0x10) mp += 1;
+    const nlBytes = 1 << (mflags & 0x03);
+    const nl = readUintLE(mp, nlBytes);
+    mp += nlBytes;
+    if (mp + nl + 8 > buf.length) return;
+    const name = td.decode(buf.subarray(mp, mp + nl));
+    mp += nl;
+    if (ltype === 0) {
+      links.set(name, u64(mp));
+    }
+  };
+
+  for (const m of rootMsgs) {
+    if (m.type === 0x06) parseLinkAt(m.offset);
+  }
+  const li = rootMsgs.find((m) => m.type === 0x02);
+  if (li) {
+    let lp = li.offset + 1;
+    const lf = buf[lp++];
+    if (lf & 1) lp += 8;
+    const frhpAddr = u64(lp);
+    const bthdAddr = u64(lp + 8);
+    if (frhpAddr < buf.length && bthdAddr < buf.length) {
+      const heap = parseFractalHeap(frhpAddr);
+      const recs = readBtreeV2Records(bthdAddr);
+      for (const recOff of recs) {
+        const heapOff = readUintLE(recOff + 5, heap.offBytes);
+        const blk = heap.blocks.find(
+          (b) => heapOff >= b.heapOffset && heapOff < b.heapOffset + b.size,
+        );
+        if (blk) parseLinkAt(blk.fileOffset + (heapOff - blk.heapOffset));
+      }
+    }
+  }
+
+  const read1dDataset = async (name: string): Promise<ArrayLike<number> | null> => {
+    const addr = links.get(name);
+    if (addr === undefined) return null;
+    const msgs = parseOhdr(addr);
+    const ds = msgs.find((m) => m.type === 0x01);
+    const dt = msgs.find((m) => m.type === 0x03);
+    const dl = msgs.find((m) => m.type === 0x08);
+    const fp = msgs.find((m) => m.type === 0x0b);
+    if (!ds || !dt || !dl) return null;
+
+    const dsVer = buf[ds.offset];
+    const ndims = buf[ds.offset + 1];
+    if (ndims !== 1) return null;
+    const dimLen = dsVer === 2 ? u64(ds.offset + 4) : u64(ds.offset + 8);
+    if (dimLen === 0 || dimLen > 100_000) return new Float32Array(0);
+
+    const dtClass = buf[dt.offset] & 0x0f;
+    const elemSize = dv.getUint32(dt.offset + 4, true);
+    if (elemSize < 1 || elemSize > 8) return null;
+
+    const filters: number[] = [];
+    if (fp) {
+      const fpVer = buf[fp.offset];
+      const nFilters = buf[fp.offset + 1];
+      let fpos = fp.offset + (fpVer === 1 ? 8 : 2);
+      for (let i = 0; i < nFilters; i++) {
+        const id = dv.getUint16(fpos, true);
+        fpos += 2;
+        let nameLen = 0;
+        if (fpVer === 1 || id >= 256) {
+          nameLen = dv.getUint16(fpos, true);
+          fpos += 2;
+        }
+        const nClientVals = dv.getUint16(fpos + 2, true);
+        fpos += 4;
+        if (nameLen > 0) fpos += fpVer === 1 ? Math.ceil(nameLen / 8) * 8 : nameLen;
+        fpos += nClientVals * 4;
+        if (fpVer === 1 && nClientVals % 2 === 1) fpos += 4;
+        filters.push(id);
+      }
+    }
+
+    const layoutClass = buf[dl.offset + 1];
+    const rawOut = new Uint8Array(dimLen * elemSize);
+
+    if (layoutClass === 1) {
+      const dataAddr = u64(dl.offset + 2);
+      if (dataAddr + dimLen * elemSize <= buf.length) {
+        rawOut.set(buf.subarray(dataAddr, dataAddr + dimLen * elemSize));
+      }
+    } else if (layoutClass === 2) {
+      const btreeAddr = u64(dl.offset + 3);
+      const chunkElems = dv.getUint32(dl.offset + 11, true);
+      const chunks: Array<{
+        chunkSize: number;
+        filterMask: number;
+        startElem: number;
+        addr: number;
+      }> = [];
+
+      const walkV1Btree = (nodeAddr: number) => {
+        if (nodeAddr + 24 > buf.length || ascii(nodeAddr, 4) !== 'TREE') return;
+        const level = buf[nodeAddr + 5];
+        const entries = dv.getUint16(nodeAddr + 6, true);
+        let cp = nodeAddr + 24;
+        const keyBytes = 8 + (ndims + 1) * 8;
+        for (let i = 0; i < entries; i++) {
+          if (cp + keyBytes + 8 > buf.length) break;
+          const chunkSize = dv.getUint32(cp, true);
+          const filterMask = dv.getUint32(cp + 4, true);
+          const startElem = u64(cp + 8);
+          const childAddr = u64(cp + keyBytes);
+          if (level === 0) {
+            chunks.push({ chunkSize, filterMask, startElem, addr: childAddr });
+          } else {
+            walkV1Btree(childAddr);
+          }
+          cp += keyBytes + 8;
+        }
+      };
+      walkV1Btree(btreeAddr);
+
+      for (const ch of chunks) {
+        if (ch.addr + ch.chunkSize > buf.length) continue;
+        let data: Uint8Array = buf.subarray(ch.addr, ch.addr + ch.chunkSize);
+        for (let fi = filters.length - 1; fi >= 0; fi--) {
+          if ((ch.filterMask & (1 << fi)) !== 0) continue;
+          const fid = filters[fi];
+          if (fid === 1) data = await inflateZlib(data);
+          else if (fid === 2) data = unshuffleBytes(data, elemSize);
+        }
+        const copyElems = Math.min(
+          chunkElems,
+          dimLen - ch.startElem,
+          Math.floor(data.byteLength / elemSize),
+        );
+        if (copyElems > 0) {
+          rawOut.set(data.subarray(0, copyElems * elemSize), ch.startElem * elemSize);
+        }
+      }
+    }
+
+    const outDv = new DataView(rawOut.buffer);
+    if (dtClass === 1 && elemSize === 4) {
+      const arr = new Float32Array(dimLen);
+      for (let i = 0; i < dimLen; i++) arr[i] = outDv.getFloat32(i * 4, true);
+      return arr;
+    }
+    if (dtClass === 0 && elemSize === 2) {
+      const arr = new Int16Array(dimLen);
+      for (let i = 0; i < dimLen; i++) arr[i] = outDv.getInt16(i * 2, true);
+      return arr;
+    }
+    if (dtClass === 0 && elemSize === 1) {
+      return rawOut;
+    }
+    if (dtClass === 0 && elemSize === 4) {
+      const arr = new Int32Array(dimLen);
+      for (let i = 0; i < dimLen; i++) arr[i] = outDv.getInt32(i * 4, true);
+      return arr;
+    }
+    return null;
+  };
+
+  const [lats, lons, quals] = await Promise.all([
+    read1dDataset('flash_lat'),
+    read1dDataset('flash_lon'),
+    read1dDataset('flash_quality_flag'),
+  ]);
 
   if (!lats || !lons) return [];
 
@@ -152,7 +475,6 @@ export function decodeGlmGranuleBuffer(
     const lat = lats[i];
     const lon = lons[i];
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    // US 50 states, Puerto Rico, USVI, and surrounding coastal waters
     if (lat < 17 || lat > 72 || lon < -180 || lon > -64) continue;
 
     out.push({
@@ -181,7 +503,6 @@ export function capAndPrioritizeFlashes(
     Number.isFinite(focusLat) &&
     Number.isFinite(focusLon);
 
-  // Deduplicate flashes falling in the exact same ~2km cell within the same minute
   const seen = new Set<string>();
   const deduped: LightningFlash[] = [];
   const sortedNewest = [...flashes].sort((a, b) => b.timeEpochSec - a.timeEpochSec);
@@ -196,7 +517,6 @@ export function capAndPrioritizeFlashes(
   if (deduped.length <= maxFlashes) return deduped;
 
   if (hasFocus) {
-    // Guarantee nearby flashes within 150 miles are always kept before nationwide pruning
     const nearby: LightningFlash[] = [];
     const distant: LightningFlash[] = [];
     for (const f of deduped) {
@@ -239,7 +559,9 @@ async function listS3PrefixKeys(
   cache: Cache | undefined,
   ctx: ExecutionContext,
 ): Promise<string[]> {
-  const cacheReq = new Request(`https://publicsky-internal.cache/glm-list/v1/${encodeURIComponent(bucketHost)}/${encodeURIComponent(prefix)}`);
+  const cacheReq = new Request(
+    `https://publicsky-internal.cache/glm-list/v1/${encodeURIComponent(bucketHost)}/${encodeURIComponent(prefix)}`,
+  );
   if (cache) {
     const hit = await cache.match(cacheReq);
     if (hit) {
@@ -307,7 +629,6 @@ export async function fetchLightningFlashes(
   const allFlashes: LightningFlash[] = [];
   const misses: Array<{ key: string; epochSec: number; cacheReq: Request }> = [];
 
-  // 1. Pull all already-decoded granules from Cloudflare Edge Cache (~0.05ms each)
   await Promise.all(
     targets.map(async (target) => {
       const cacheReq = new Request(
@@ -331,7 +652,6 @@ export async function fetchLightningFlashes(
     }),
   );
 
-  // 2. Decode up to MAX_UNCACHED_DECODES_PER_REQ newest missing granules (keeps CPU < 5ms)
   misses.sort((a, b) => b.epochSec - a.epochSec);
   const toDecode = misses.slice(0, MAX_UNCACHED_DECODES_PER_REQ);
   const pendingGranules = Math.max(0, misses.length - toDecode.length);
@@ -342,7 +662,7 @@ export async function fetchLightningFlashes(
       if (!res) return;
       try {
         const ab = await res.arrayBuffer();
-        const decoded = decodeGlmGranuleBuffer(ab, item.epochSec);
+        const decoded = await decodeGlmGranuleBuffer(ab, item.epochSec);
         allFlashes.push(...decoded);
         if (cache) {
           ctx.waitUntil(

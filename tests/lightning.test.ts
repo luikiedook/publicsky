@@ -3,6 +3,7 @@ import type { LightningFlash } from '../shared/types';
 import {
   buildGlmS3Prefixes,
   capAndPrioritizeFlashes,
+  decodeGlmGranuleBuffer,
   parseGlmFilenameEpochSec,
   selectGlmSatellite,
   selectRecentGlmKeys,
@@ -77,6 +78,12 @@ describe('NOAA GOES GLM lightning service helpers', () => {
     const capped = capAndPrioritizeFlashes(flashes, 10, 41.88, -87.63);
     expect(capped.length).toBe(10);
     expect(capped.some((f) => f.lat === 41.9 && f.lon === -87.7)).toBe(true);
+  });
+
+  it('gracefully returns empty array for non-HDF5 or truncated buffers', async () => {
+    expect(await decodeGlmGranuleBuffer(new ArrayBuffer(8), 1000)).toEqual([]);
+    const bogus = new TextEncoder().encode('not-an-hdf5-file-at-all-padding-bytes-for-size-check-1234567890');
+    expect(await decodeGlmGranuleBuffer(bogus.buffer, 1000)).toEqual([]);
   });
 });
 
