@@ -147,9 +147,10 @@ function wrapTextLines(
   if (current && lines.length < maxLines) {
     lines.push(current);
   }
-  // Add ellipsis if words remained beyond maxLines
+  // Add ellipsis only if words were genuinely omitted beyond maxLines
+  const normalizedOriginal = words.join(' ');
   const joined = lines.join(' ');
-  if (joined.length < text.trim().length && lines.length > 0) {
+  if (joined.length < normalizedOriginal.length && lines.length > 0) {
     let last = lines[lines.length - 1];
     while (last.length > 4 && ctx.measureText(`${last}…`).width > maxWidth) {
       last = last.slice(0, -1).trimEnd();

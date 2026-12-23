@@ -55,7 +55,14 @@ const RadarView = lazy(() =>
     default: m.RadarView,
   })),
 );
-import { ApiError, buildShareUrl, fetchForecast, parseLocationFromUrl } from './lib/api';
+import {
+  ApiError,
+  buildShareUrl,
+  fetchForecast,
+  parseDeepLinkFromUrl,
+  parseLocationFromUrl,
+  type ShareUrlTarget,
+} from './lib/api';
 import { DONATION_LABEL, DONATION_URL } from './lib/config';
 import {
   formatDayName,
@@ -83,6 +90,7 @@ import {
   saveLastForecast,
   savePushEnabled,
   savePushPreferences,
+  saveRadarMode,
   saveSavedLocations,
   saveUnits,
 } from './lib/storage';
@@ -95,7 +103,15 @@ const GPS_WATCH_MIN_INTERVAL_MS = 90_000;
 const GPS_MOVE_THRESHOLD_MILES = 0.5;
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('forecast');
+  const initialDeepLinkRef = useRef<ShareUrlTarget | null>(parseDeepLinkFromUrl());
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    const link = initialDeepLinkRef.current;
+    if (link?.tab === 'radar') {
+      if (link.mode) saveRadarMode(link.mode);
+      return 'radar';
+    }
+    return 'forecast';
+  });
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(() => loadSavedLocations());
   const [activeLocation, setActiveLocation] = useState<SavedLocation>(
     () => parseLocationFromUrl() ?? loadActiveLocation(),
@@ -138,6 +154,7 @@ export function App() {
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareDialogTitle, setShareDialogTitle] = useState('Share Weather Card');
   const [shareForecastMode, setShareForecastMode] = useState<'now' | 'weekly' | null>(null);
+  const [shareTarget, setShareTarget] = useState<ShareUrlTarget | null>(null);
   const [shareLoading, setShareLoading] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareArtifact, setShareArtifact] = useState<ShareCardArtifact | null>(null);
@@ -146,6 +163,7 @@ export function App() {
     hours: HourlyPoint[];
     index: number;
   } | null>(null);
+  const [highlightedDayDate, setHighlightedDayDate] = useState<string | null>(null);
 
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -500,12 +518,76 @@ export function App() {
           ? `${activeLocation.name}, ${activeLocation.state}`
           : activeLocation.name,
       );
+      if (!initialDeepLinkRef.current) {
+        url.searchParams.delete('hour');
+        url.searchParams.delete('day');
+        url.searchParams.delete('view');
+        url.searchParams.delete('tab');
+        url.searchParams.delete('mode');
+      }
       window.history.replaceState({}, '', url.toString());
     }
 
     void loadWeather(activeLocation, { signal: controller.signal });
     return () => controller.abort();
   }, [activeLocation, loadWeather, showWelcome]);
+
+  // Apply one-time shared deep link (?hour=, ?day=, ?view=weekly, ?tab=radar&mode=wind) once forecast arrives
+  useEffect(() => {
+    const link = initialDeepLinkRef.current;
+    if (!link || !forecast) return;
+    initialDeepLinkRef.current = null;
+
+    if (link.hour) {
+      const hourPrefix = link.hour.slice(0, 13);
+      const slice36 = forecast.hourly.slice(0, 36);
+      const idx36 = slice36.findIndex((h) => h.time.slice(0, 13) === hourPrefix);
+      if (idx36 !== -1) {
+        setActiveTab('forecast');
+        setHourDetail({ hours: slice36, index: idx36 });
+        return;
+      }
+      for (const day of forecast.daily) {
+        const dayIdx = day.hourly.findIndex((h) => h.time.slice(0, 13) === hourPrefix);
+        if (dayIdx !== -1) {
+          setActiveTab('forecast');
+          setHighlightedDayDate(day.date);
+          setHourDetail({ hours: day.hourly, index: dayIdx });
+          return;
+        }
+      }
+      return;
+    }
+
+    if (link.day) {
+      const matchingDay = forecast.daily.find((d) => d.date === link.day);
+      if (matchingDay) {
+        setActiveTab('forecast');
+        setHighlightedDayDate(matchingDay.date);
+        window.setTimeout(() => {
+          document
+            .getElementById(`day-${matchingDay.date}`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
+      }
+      return;
+    }
+
+    if (link.view === 'weekly') {
+      setActiveTab('forecast');
+      window.setTimeout(() => {
+        document
+          .getElementById('weekly-section')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+      return;
+    }
+
+    if (link.tab === 'radar') {
+      if (link.mode) saveRadarMode(link.mode);
+      setActiveTab('radar');
+    }
+  }, [forecast]);
 
   // Keep push alert coordinates synced whenever location or units change while alerts are active
   useEffect(() => {
@@ -575,6 +657,7 @@ export function App() {
     if (!forecast) return;
     setShareDialogTitle('Share Forecast Card');
     setShareForecastMode(mode);
+    setShareTarget(mode === 'weekly' ? { view: 'weekly' } : null);
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
@@ -597,6 +680,7 @@ export function App() {
     setHourDetail(null);
     setShareDialogTitle(`Share ${formatHourWithWeekday(hour.time)}`);
     setShareForecastMode(null);
+    setShareTarget({ hour: hour.time.slice(0, 16) });
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
@@ -615,6 +699,7 @@ export function App() {
     if (!forecast) return;
     setShareDialogTitle(`Share ${formatDayName(day.date, dayIndex)} Forecast`);
     setShareForecastMode(null);
+    setShareTarget({ day: day.date });
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
@@ -634,6 +719,7 @@ export function App() {
       snapshot.mapMode === 'wind' ? 'Share Wind Map Snapshot' : 'Share Radar Snapshot',
     );
     setShareForecastMode(null);
+    setShareTarget({ tab: 'radar', mode: snapshot.mapMode });
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
@@ -966,6 +1052,7 @@ export function App() {
                 <DailyForecast
                   daily={forecast.daily}
                   units={units}
+                  highlightedDayDate={highlightedDayDate}
                   onShareDay={(day, idx) => void handleShareDay(day, idx)}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
                 />
@@ -1168,6 +1255,7 @@ export function App() {
           activeLocation.isCurrentLocation
             ? { ...activeLocation, name: locationDisplayName, state: null }
             : activeLocation,
+          shareTarget,
         )}
       />
 

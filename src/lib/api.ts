@@ -194,10 +194,65 @@ export function parseLocationFromUrl(): SavedLocation | null {
   return null;
 }
 
-export function buildShareUrl(loc: SavedLocation): string {
-  const url = new URL(window.location.origin + window.location.pathname);
+export interface ShareUrlTarget {
+  hour?: string;
+  day?: string;
+  view?: 'weekly';
+  tab?: 'radar';
+  mode?: 'radar' | 'wind';
+}
+
+export function parseDeepLinkFromUrl(
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+): ShareUrlTarget | null {
+  try {
+    const params = new URLSearchParams(search);
+    const target: ShareUrlTarget = {};
+
+    const hour = params.get('hour')?.trim();
+    if (hour && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(hour)) {
+      target.hour = hour;
+    }
+
+    const day = params.get('day')?.trim();
+    if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      target.day = day;
+    }
+
+    if (params.get('view') === 'weekly') {
+      target.view = 'weekly';
+    }
+
+    if (params.get('tab') === 'radar') {
+      target.tab = 'radar';
+      const mode = params.get('mode');
+      if (mode === 'wind' || mode === 'radar') {
+        target.mode = mode;
+      }
+    }
+
+    return Object.keys(target).length > 0 ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildShareUrl(
+  loc: SavedLocation,
+  target?: ShareUrlTarget | null,
+  baseUrl?: string,
+): string {
+  const url = new URL(baseUrl ?? window.location.origin + window.location.pathname);
+  url.search = '';
   url.searchParams.set('lat', loc.lat.toFixed(4));
   url.searchParams.set('lon', loc.lon.toFixed(4));
   url.searchParams.set('name', loc.state ? `${loc.name}, ${loc.state}` : loc.name);
+
+  if (target?.hour) url.searchParams.set('hour', target.hour);
+  if (target?.day) url.searchParams.set('day', target.day);
+  if (target?.view) url.searchParams.set('view', target.view);
+  if (target?.tab) url.searchParams.set('tab', target.tab);
+  if (target?.mode) url.searchParams.set('mode', target.mode);
+
   return url.toString();
 }

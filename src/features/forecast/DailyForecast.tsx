@@ -14,6 +14,7 @@ import {
 interface DailyForecastProps {
   daily: DailyPoint[];
   units: UnitSystem;
+  highlightedDayDate?: string | null;
   onShareDay?: (day: DailyPoint, dayIndex: number) => void;
   onSelectHour?: (hours: HourlyPoint[], index: number) => void;
 }
@@ -25,6 +26,7 @@ interface DailyForecastProps {
 export function DailyForecast({
   daily,
   units,
+  highlightedDayDate = null,
   onShareDay,
   onSelectHour,
 }: DailyForecastProps) {
@@ -35,7 +37,7 @@ export function DailyForecast({
   const weekSpan = Math.max(1, weekMax - weekMin);
 
   return (
-    <section aria-labelledby="weekly-heading" className="ps-card p-4 sm:p-5">
+    <section id="weekly-section" aria-labelledby="weekly-heading" className="ps-card p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between">
         <h2 id="weekly-heading" className="text-sm font-semibold tracking-tight">
           7-Day Forecast
@@ -53,12 +55,24 @@ export function DailyForecast({
           const highColor = tempToColor(day.tempHighF);
           const midColor = tempToColor((day.tempLowF + day.tempHighF) / 2);
 
+          const isHighlighted = highlightedDayDate === day.date;
+
           return (
             <details
               key={day.date}
+              id={`day-${day.date}`}
               className="ps-day-details group py-1"
-              style={{ borderColor: 'var(--border-hairline)' }}
-              open={idx === 0}
+              style={{
+                borderColor: 'var(--border-hairline)',
+                ...(isHighlighted
+                  ? {
+                      backgroundColor: 'var(--accent-soft)',
+                      borderRadius: '0.875rem',
+                      paddingInline: '0.375rem',
+                    }
+                  : {}),
+              }}
+              open={idx === 0 || isHighlighted}
             >
               <summary className="flex items-center gap-2.5 rounded-xl px-1.5 py-2.5 transition-colors hover:bg-current/5">
                 <ChevronRight
