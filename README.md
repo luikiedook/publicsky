@@ -2,13 +2,13 @@
 
 **PublicSky** is a mobile-first, Dark Sky–inspired US weather Progressive Web App (PWA) built to run at **$0/month** on Cloudflare Workers + Static Assets using public-domain NOAA/NWS data and open meteorological models.
 
-Live app: [publicsky.luikiedook.workers.dev](https://publicsky.luikiedook.workers.dev) · Created by [@Luikiedook](https://github.com/Luikiedook) · Voluntary support: [Buy Me a Coffee](https://buymeacoffee.com/Luikiedook)
+Live app: [publicsky.app](https://publicsky.app) · Created by [@Luikiedook](https://github.com/Luikiedook) · Voluntary support: [Buy Me a Coffee](https://buymeacoffee.com/Luikiedook)
 
 ## Features
 
 - **Hyperlocal Next-Hour Precipitation:** 3 km NOAA HRRR 15-minute precipitation curves anchored at `t = 0` against live **IEM NEXRAD Doppler** reflectivity at your coordinates.
 - **Multi-Model Accuracy & Transparency:** Blends official **NOAA/NWS** 2.5 km human-refined forecasts, **ASOS/AWOS** station observations, **HRRR**, **NBM**, and **ECMWF IFS**, with a subtle confidence pill that opens a side-by-side model comparison chart.
-- **Animated Dark Sky–Style Radar:** MapLibre GL JS on OpenFreeMap (`dark` / `positron`) with radar and haze-filtered **GOES infrared clouds** layered cleanly *under* city labels and state borders—powered by clutter-free 512px **LibreWXR** smooth MRMS radar (past + 60-min nowcast + selectable Dark Sky, Blue, Classic, and NEXRAD palettes across all 50 states & territories) with automatic **NOAA OpenGeo MRMS** fallback.
+- **Animated Dark Sky–Style Radar, Wind & Lightning:** MapLibre GL JS on OpenFreeMap (`dark` / `positron`) with smooth 512px **LibreWXR** MRMS radar + haze-filtered GOES clouds (with automatic **NOAA OpenGeo MRMS** fallback), a Windy-style 60fps animated 24-hour **Wind** view, and a toggleable live **Lightning** tracker combining **NOAA GOES-19/18 GLM** individual flashes and **NOAA nowCOAST NLDN** strike density.
 - **Time Machine (1940–Present):** Historical daily summaries, 24-hour temperature/precipitation/wind charts, and live **Today vs. Selected Date** deltas powered by Open-Meteo ERA5 / ERA5-Land archives.
 - **Official NWS Alerts:** Expandable severe weather watches, warnings, and advisories.
 - **Privacy-First & Installable Android PWA:** No accounts, no ads, local saved locations, shareable URLs, auto dark/light theme, PNG + maskable PWA icons, and offline forecast caching.

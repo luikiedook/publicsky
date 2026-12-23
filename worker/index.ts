@@ -372,6 +372,11 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.hostname === 'www.publicsky.app') {
+      url.hostname = 'publicsky.app';
+      return Response.redirect(url.toString(), 301);
+    }
+
     if (url.pathname.startsWith('/api/')) {
       const origin = request.headers.get('Origin');
       if (!isAllowedApiOrigin(origin, url.origin)) {
