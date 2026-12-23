@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   formatElapsedSinceDate,
   formatGeolocationError,
+  formatHourWithWeekday,
+  formatMonthDay,
   formatPrecipDelta,
   formatTempDelta,
+  formatUvCategory,
+  formatWeekdayMonthDay,
   formatWindDelta,
 } from '../src/lib/format';
 
@@ -44,5 +48,17 @@ describe('src/lib/format Time Machine delta helpers', () => {
     expect(formatGeolocationError(1, false)).toContain('browser settings');
     expect(formatGeolocationError(3, true)).toContain('timed out');
     expect(formatGeolocationError(2, false)).toContain('city or ZIP');
+  });
+
+  it('formats future hour and weekday headers cleanly for Hour Detail & share cards', () => {
+    expect(formatHourWithWeekday('2026-12-23T17:00')).toBe('5 PM, Wednesday');
+    expect(formatHourWithWeekday('2026-12-23T00:00')).toBe('12 AM, Wednesday');
+    expect(formatWeekdayMonthDay('2026-12-26')).toBe('Saturday, Dec 26');
+    expect(formatMonthDay('2026-12-26')).toBe('Dec 26');
+    expect(formatUvCategory(0)).toBe('Low');
+    expect(formatUvCategory(4)).toBe('Moderate');
+    expect(formatUvCategory(7)).toBe('High');
+    expect(formatUvCategory(9)).toBe('Very High');
+    expect(formatUvCategory(11)).toBe('Extreme');
   });
 });

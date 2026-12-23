@@ -1,9 +1,25 @@
-import type { ForecastResponse, RadarMapMode, UnitSystem, WeatherIconKey } from '../../../shared/types';
+import type {
+  DailyPoint,
+  ForecastResponse,
+  HourlyPoint,
+  RadarMapMode,
+  UnitSystem,
+  WeatherIconKey,
+} from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import {
+  formatClockTime,
+  formatDayName,
   formatHourLabel,
+  formatHourWithWeekday,
+  formatMonthDay,
+  formatPrecipAmount,
   formatTemp,
+  formatTempDelta,
+  formatUvCategory,
+  formatWeekdayMonthDay,
   formatWind,
+  tempToColor,
 } from '../../lib/format';
 
 export interface ShareCardArtifact {
@@ -785,5 +801,650 @@ export async function renderRadarShareCard(
     filename: `publicsky-${slugifyFilename(forecast.location.name)}-${mapMode}.png`,
     title: `${forecast.location.name} ${mapMode === 'wind' ? 'Wind Map' : 'Live Radar'}`,
     text: `${forecast.location.name} ${mapMode === 'wind' ? 'wind map' : 'live radar'} (${frameLabel}) — via publicsky.app`,
+  };
+}
+
+/**
+ * Render a clean 1080×1080 PNG forecast card for a specific future hour (e.g. "5 PM, Wednesday").
+ */
+export async function renderHourlyShareCard(
+  forecast: ForecastResponse,
+  hour: HourlyPoint,
+  units: UnitSystem,
+  surroundingHours: HourlyPoint[] = [],
+): Promise<ShareCardArtifact> {
+  const W = 1080;
+  const H = 1080;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+  const { location, current } = forecast;
+  const theme = getShareCardTheme(hour.icon, hour.isDay);
+  const hourTitle = formatHourWithWeekday(hour.time);
+  const dateLabel = formatMonthDay(hour.time.slice(0, 10));
+
+  // Atmospheric gradient backdrop
+  const bg = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  bg.addColorStop(0, theme.bgTop);
+  bg.addColorStop(0.55, theme.bgMid);
+  bg.addColorStop(1, theme.bgBottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const orb = ctx.createRadialGradient(W * 0.78, H * 0.24, 30, W * 0.78, H * 0.24, 420);
+  orb.addColorStop(0, theme.glow);
+  orb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = orb;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 36);
+  ctx.stroke();
+
+  const padX = 72;
+
+  // Top bar: Brand + publicsky.app pill
+  drawBrandMark(ctx, padX, 62, 48);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 28px ${FONT_STACK}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PublicSky', padX + 64, 87);
+
+  const pillText = 'publicsky.app';
+  ctx.font = `600 22px ${FONT_STACK}`;
+  const pillW = ctx.measureText(pillText).width + 44;
+  drawRoundedRect(ctx, W - padX - pillW, 64, pillW, 44, 22);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.textAlign = 'center';
+  ctx.fillText(pillText, W - padX - pillW / 2, 87);
+  ctx.textAlign = 'left';
+
+  // Location + Forecast time badge
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 48px ${FONT_STACK}`;
+  ctx.textBaseline = 'alphabetic';
+  const locLine = wrapTextLines(ctx, location.name, W - padX * 2, 1)[0];
+  ctx.fillText(locLine, padX, 186);
+
+  const badgeLabel = `FORECAST  ·  ${hourTitle.toUpperCase()} (${dateLabel.toUpperCase()})`;
+  ctx.font = `700 20px ${FONT_STACK}`;
+  const badgeW = Math.min(W - padX * 2, ctx.measureText(badgeLabel).width + 36);
+  drawRoundedRect(ctx, padX, 206, badgeW, 42, 14);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#7dd3fc';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    wrapTextLines(ctx, badgeLabel, badgeW - 24, 1)[0],
+    padX + 18,
+    227,
+  );
+  ctx.textBaseline = 'alphabetic';
+
+  // Hero temperature + condition + icon
+  const heroTop = 282;
+  const tempText = formatTemp(hour.tempF, units);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `300 156px ${FONT_STACK}`;
+  ctx.fillText(tempText, padX - 6, heroTop + 130);
+  const tempW = ctx.measureText(tempText).width;
+
+  const infoX = Math.min(padX + tempW + 30, 420);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `600 34px ${FONT_STACK}`;
+  ctx.fillText(wrapTextLines(ctx, hour.condition, W - infoX - 210, 1)[0], infoX, heroTop + 52);
+
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.9)';
+  ctx.font = `500 25px ${FONT_STACK}`;
+  ctx.fillText(`Feels like ${formatTemp(hour.feelsLikeF, units)}`, infoX, heroTop + 94);
+
+  const diffF = hour.tempF - current.tempF;
+  const deltaText =
+    Math.abs(diffF) < 1.5
+      ? 'Same temp as now'
+      : `${formatTempDelta(diffF, units)} ${diffF > 0 ? 'warmer' : 'cooler'} than now`;
+  ctx.fillStyle = theme.accent;
+  ctx.font = `600 23px ${FONT_STACK}`;
+  ctx.fillText(deltaText, infoX, heroTop + 132);
+
+  drawWeatherVector(ctx, hour.icon, W - padX - 88, heroTop + 74, 1.5);
+
+  // 2x4 detailed metrics grid (mirrors Hour Detail sheet!)
+  const gridY = 456;
+  const precipDetail =
+    hour.snowIn >= 0.1
+      ? `${hour.precipProb}% · ${formatPrecipAmount(hour.snowIn, units)} snow`
+      : hour.precipIn >= 0.01
+        ? `${hour.precipProb}% · ${formatPrecipAmount(hour.precipIn, units)}`
+        : `${hour.precipProb}%`;
+
+  const windDir = compassDirection(hour.windDirDeg);
+  const windText = `${windDir ? `${windDir} ` : ''}${formatWind(hour.windSpeedMph, units)}`;
+  const gustText =
+    hour.windGustMph !== null && hour.windGustMph > hour.windSpeedMph + 1
+      ? formatWind(hour.windGustMph, units)
+      : 'None';
+
+  const tiles = [
+    { label: 'PRECIPITATION', value: precipDetail },
+    { label: 'WIND', value: windText },
+    { label: 'WIND GUSTS', value: gustText },
+    { label: 'HUMIDITY', value: `${Math.round(hour.humidity)}%` },
+    { label: 'DEW POINT', value: formatTemp(hour.dewPointF, units) },
+    { label: 'CLOUD COVER', value: `${Math.round(hour.cloudCover)}%` },
+    { label: 'UV INDEX', value: `${Math.round(hour.uvIndex)} (${formatUvCategory(hour.uvIndex)})` },
+    { label: 'FEELS LIKE', value: formatTemp(hour.feelsLikeF, units) },
+  ];
+
+  const colGap = 16;
+  const rowGap = 14;
+  const tileW = (W - padX * 2 - colGap) / 2;
+  const tileH = 82;
+
+  tiles.forEach((tile, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const tx = padX + col * (tileW + colGap);
+    const ty = gridY + row * (tileH + rowGap);
+
+    drawRoundedRect(ctx, tx, ty, tileW, tileH, 18);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.92)';
+    ctx.font = `700 16px ${FONT_STACK}`;
+    ctx.fillText(tile.label, tx + 22, ty + 31);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `700 25px ${FONT_STACK}`;
+    ctx.fillText(wrapTextLines(ctx, tile.value, tileW - 44, 1)[0], tx + 22, ty + 64);
+  });
+
+  // Surrounding hours trend strip at bottom
+  const stripY = gridY + 4 * (tileH + rowGap) + 12;
+  const stripH = 142;
+  const windowHours = surroundingHours.length >= 3 ? surroundingHours.slice(0, 5) : [hour];
+  drawRoundedRect(ctx, padX, stripY, W - padX * 2, stripH, 22);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  const colW = (W - padX * 2 - 24) / Math.max(1, windowHours.length);
+  ctx.textAlign = 'center';
+  windowHours.forEach((h, i) => {
+    const cx = padX + 12 + colW * i + colW / 2;
+    const isSelected = h.time === hour.time;
+    if (isSelected) {
+      drawRoundedRect(ctx, padX + 18 + colW * i, stripY + 12, colW - 12, stripH - 24, 16);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.20)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.fillStyle = isSelected ? '#7dd3fc' : 'rgba(203, 213, 225, 0.82)';
+    ctx.font = `700 19px ${FONT_STACK}`;
+    ctx.fillText(formatHourLabel(h.time, 1), cx, stripY + 40);
+
+    drawWeatherVector(ctx, h.icon, cx, stripY + 76, 0.36);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.fillText(formatTemp(h.tempF, units), cx, stripY + 118);
+  });
+  ctx.textAlign = 'left';
+
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.font = `500 20px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    'NOAA / NWS · 3 km HRRR  ·  Ad-free & private at publicsky.app',
+    W / 2,
+    H - 42,
+  );
+  ctx.textAlign = 'left';
+
+  const blob = await canvasToPngBlob(canvas);
+  const previewUrl = URL.createObjectURL(blob);
+
+  return {
+    blob,
+    previewUrl,
+    filename: `publicsky-${slugifyFilename(location.name)}-${slugifyFilename(hourTitle)}.png`,
+    title: `${location.name} (${hourTitle}) — ${formatTemp(hour.tempF, units)} ${hour.condition}`,
+    text: `${location.name} forecast for ${hourTitle}: ${formatTemp(hour.tempF, units)}, ${hour.condition} (${hour.precipProb}% precip) — via publicsky.app`,
+  };
+}
+
+/**
+ * Render a clean 1080×1080 PNG forecast card for a specific day in the 7-day forecast.
+ */
+export async function renderDailyShareCard(
+  forecast: ForecastResponse,
+  day: DailyPoint,
+  dayIndex: number,
+  units: UnitSystem,
+): Promise<ShareCardArtifact> {
+  const W = 1080;
+  const H = 1080;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+  const { location } = forecast;
+  const theme = getShareCardTheme(day.icon, true);
+  const dateHeading =
+    dayIndex === 0
+      ? `Today · ${formatWeekdayMonthDay(day.date)}`
+      : formatWeekdayMonthDay(day.date);
+
+  const bg = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  bg.addColorStop(0, theme.bgTop);
+  bg.addColorStop(0.55, theme.bgMid);
+  bg.addColorStop(1, theme.bgBottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const orb = ctx.createRadialGradient(W * 0.78, H * 0.24, 30, W * 0.78, H * 0.24, 420);
+  orb.addColorStop(0, theme.glow);
+  orb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = orb;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 36);
+  ctx.stroke();
+
+  const padX = 72;
+
+  // Top bar
+  drawBrandMark(ctx, padX, 62, 48);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 28px ${FONT_STACK}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PublicSky', padX + 64, 87);
+
+  const pillText = 'publicsky.app';
+  ctx.font = `600 22px ${FONT_STACK}`;
+  const pillW = ctx.measureText(pillText).width + 44;
+  drawRoundedRect(ctx, W - padX - pillW, 64, pillW, 44, 22);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.textAlign = 'center';
+  ctx.fillText(pillText, W - padX - pillW / 2, 87);
+  ctx.textAlign = 'left';
+
+  // Location & Day pill
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 48px ${FONT_STACK}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(wrapTextLines(ctx, location.name, W - padX * 2, 1)[0], padX, 186);
+
+  const dayBadge = `DAILY FORECAST  ·  ${dateHeading.toUpperCase()}`;
+  ctx.font = `700 20px ${FONT_STACK}`;
+  const badgeW = Math.min(W - padX * 2, ctx.measureText(dayBadge).width + 36);
+  drawRoundedRect(ctx, padX, 206, badgeW, 42, 14);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#7dd3fc';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(wrapTextLines(ctx, dayBadge, badgeW - 24, 1)[0], padX + 18, 227);
+  ctx.textBaseline = 'alphabetic';
+
+  // High / Low hero + icon
+  const heroTop = 286;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `300 132px ${FONT_STACK}`;
+  const hiText = formatTemp(day.tempHighF, units);
+  ctx.fillText(hiText, padX - 4, heroTop + 114);
+  const hiW = ctx.measureText(hiText).width;
+
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.font = `300 84px ${FONT_STACK}`;
+  const loText = `/ ${formatTemp(day.tempLowF, units)}`;
+  ctx.fillText(loText, padX + hiW + 14, heroTop + 114);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `600 32px ${FONT_STACK}`;
+  ctx.fillText(
+    `${day.shortCondition}${day.precipProb >= 15 ? `  ·  ${day.precipProb}% precip` : ''}`,
+    padX,
+    heroTop + 164,
+  );
+
+  drawWeatherVector(ctx, day.icon, W - padX - 88, heroTop + 76, 1.55);
+
+  // Day narrative summary
+  const sumY = heroTop + 216;
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = `500 26px ${FONT_STACK}`;
+  const sumLines = wrapTextLines(ctx, day.summary, W - padX * 2, 3);
+  sumLines.forEach((line, idx) => {
+    ctx.fillText(line, padX, sumY + idx * 36);
+  });
+
+  // Hourly progression across the day (up to 6 evenly spaced slots)
+  const panelY = Math.max(608, sumY + sumLines.length * 36 + 24);
+  const panelH = 224;
+  drawRoundedRect(ctx, padX, panelY, W - padX * 2, panelH, 24);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.82)';
+  ctx.font = `700 18px ${FONT_STACK}`;
+  ctx.fillText('HOURLY PROGRESSION', padX + 28, panelY + 36);
+
+  const sampleHours: HourlyPoint[] = [];
+  if (day.hourly.length <= 6) {
+    sampleHours.push(...day.hourly);
+  } else {
+    const step = (day.hourly.length - 1) / 5;
+    for (let i = 0; i < 6; i++) {
+      sampleHours.push(day.hourly[Math.round(i * step)]);
+    }
+  }
+
+  if (sampleHours.length > 0) {
+    const colW = (W - padX * 2 - 40) / sampleHours.length;
+    ctx.textAlign = 'center';
+    sampleHours.forEach((h, i) => {
+      const cx = padX + 20 + colW * i + colW / 2;
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.88)';
+      ctx.font = `600 20px ${FONT_STACK}`;
+      ctx.fillText(formatHourLabel(h.time, 1), cx, panelY + 76);
+
+      drawWeatherVector(ctx, h.icon, cx, panelY + 120, 0.42);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 26px ${FONT_STACK}`;
+      ctx.fillText(formatTemp(h.tempF, units), cx, panelY + 178);
+
+      if (h.precipProb >= 15) {
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = `600 17px ${FONT_STACK}`;
+        ctx.fillText(`${Math.round(h.precipProb)}%`, cx, panelY + 204);
+      }
+    });
+    ctx.textAlign = 'left';
+  } else {
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.font = `500 22px ${FONT_STACK}`;
+    ctx.fillText('Full day outlook powered by NOAA/NWS & open models.', padX + 28, panelY + 116);
+  }
+
+  // Bottom 4-metric strip
+  const metricsY = panelY + panelH + 20;
+  const metricsH = 104;
+  const precipVal =
+    day.snowIn >= 0.1
+      ? `${formatPrecipAmount(day.snowIn, units)} snow`
+      : day.precipIn >= 0.01
+        ? formatPrecipAmount(day.precipIn, units)
+        : `${day.precipProb}%`;
+
+  const metrics = [
+    { label: 'PRECIP', value: precipVal },
+    { label: 'MAX WIND', value: formatWind(day.windMaxMph, units) },
+    { label: 'UV MAX', value: `${Math.round(day.uvMax)} (${formatUvCategory(day.uvMax)})` },
+    {
+      label: 'DAYLIGHT',
+      value:
+        day.sunrise && day.sunset
+          ? `${formatClockTime(day.sunrise).replace(' AM', 'a')}–${formatClockTime(day.sunset).replace(' PM', 'p')}`
+          : '—',
+    },
+  ];
+  const gap = 16;
+  const tileW = (W - padX * 2 - gap * 3) / 4;
+  metrics.forEach((m, i) => {
+    const tx = padX + i * (tileW + gap);
+    drawRoundedRect(ctx, tx, metricsY, tileW, metricsH, 20);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
+    ctx.font = `700 16px ${FONT_STACK}`;
+    ctx.fillText(m.label, tx + 20, metricsY + 36);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `700 23px ${FONT_STACK}`;
+    ctx.fillText(wrapTextLines(ctx, m.value, tileW - 36, 1)[0], tx + 20, metricsY + 76);
+  });
+
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.font = `500 20px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    'NOAA / NWS · NBM · ECMWF  ·  Ad-free & private at publicsky.app',
+    W / 2,
+    H - 42,
+  );
+  ctx.textAlign = 'left';
+
+  const blob = await canvasToPngBlob(canvas);
+  const previewUrl = URL.createObjectURL(blob);
+
+  return {
+    blob,
+    previewUrl,
+    filename: `publicsky-${slugifyFilename(location.name)}-${day.date}.png`,
+    title: `${location.name} (${dateHeading}) — H ${formatTemp(day.tempHighF, units)} / L ${formatTemp(day.tempLowF, units)}`,
+    text: `${location.name} forecast for ${dateHeading}: High ${formatTemp(day.tempHighF, units)}, Low ${formatTemp(day.tempLowF, units)} · ${day.shortCondition} — via publicsky.app`,
+  };
+}
+
+/**
+ * Render a clean 1080×1080 Dark Sky-style 7-Day Forecast PNG card with proportional gradient range bars.
+ */
+export async function renderWeeklyShareCard(
+  forecast: ForecastResponse,
+  units: UnitSystem,
+): Promise<ShareCardArtifact> {
+  const W = 1080;
+  const H = 1080;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+  const { location, daily, current } = forecast;
+  const days = daily.slice(0, 7);
+  const theme = getShareCardTheme(current.icon, current.isDay);
+
+  const bg = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  bg.addColorStop(0, theme.bgTop);
+  bg.addColorStop(0.55, theme.bgMid);
+  bg.addColorStop(1, theme.bgBottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const orb = ctx.createRadialGradient(W * 0.82, H * 0.18, 25, W * 0.82, H * 0.18, 400);
+  orb.addColorStop(0, theme.glow);
+  orb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = orb;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 36);
+  ctx.stroke();
+
+  const padX = 72;
+
+  // Top bar
+  drawBrandMark(ctx, padX, 62, 48);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 28px ${FONT_STACK}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PublicSky', padX + 64, 87);
+
+  const pillText = 'publicsky.app';
+  ctx.font = `600 22px ${FONT_STACK}`;
+  const pillW = ctx.measureText(pillText).width + 44;
+  drawRoundedRect(ctx, W - padX - pillW, 64, pillW, 44, 22);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.textAlign = 'center';
+  ctx.fillText(pillText, W - padX - pillW / 2, 87);
+  ctx.textAlign = 'left';
+
+  // Location & date span
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 48px ${FONT_STACK}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(wrapTextLines(ctx, location.name, W - padX * 2, 1)[0], padX, 186);
+
+  const rangeText =
+    days.length >= 2
+      ? `7-Day Forecast  ·  ${formatMonthDay(days[0].date)} – ${formatMonthDay(days[days.length - 1].date)}`
+      : '7-Day Forecast';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = `600 24px ${FONT_STACK}`;
+  ctx.fillText(rangeText, padX, 226);
+
+  // Glass container for 7-day rows
+  const boxY = 258;
+  const boxH = 724;
+  drawRoundedRect(ctx, padX, boxY, W - padX * 2, boxH, 28);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const weekMin = Math.min(...days.map((d) => d.tempLowF));
+  const weekMax = Math.max(...days.map((d) => d.tempHighF));
+  const weekSpan = Math.max(1, weekMax - weekMin);
+
+  const rowH = (boxH - 36) / Math.max(1, days.length);
+  const barX = padX + 390;
+  const barW = W - padX * 2 - 498;
+
+  days.forEach((day, idx) => {
+    const ry = boxY + 18 + idx * rowH;
+    const midY = ry + rowH / 2;
+
+    if (idx > 0) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padX + 28, ry);
+      ctx.lineTo(W - padX - 28, ry);
+      ctx.stroke();
+    }
+
+    // Day name & short date
+    ctx.fillStyle = idx === 0 ? '#7dd3fc' : '#ffffff';
+    ctx.font = `700 26px ${FONT_STACK}`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(formatDayName(day.date, idx), padX + 32, midY - 12);
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.font = `500 18px ${FONT_STACK}`;
+    ctx.fillText(formatMonthDay(day.date), padX + 32, midY + 16);
+
+    // Weather vector icon
+    drawWeatherVector(ctx, day.icon, padX + 196, midY, 0.44);
+
+    // Precip probability
+    if (day.precipProb >= 15) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = `700 21px ${FONT_STACK}`;
+      ctx.fillText(`${Math.round(day.precipProb)}%`, padX + 240, midY);
+    }
+
+    // Low temp
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
+    ctx.font = `600 26px ${FONT_STACK}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(formatTemp(day.tempLowF, units), barX - 18, midY);
+
+    // Proportional Dark Sky gradient range bar
+    const trackH = 14;
+    const trackY = midY - trackH / 2;
+    drawRoundedRect(ctx, barX, trackY, barW, trackH, 7);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.fill();
+
+    const leftFrac = (day.tempLowF - weekMin) / weekSpan;
+    const widthFrac = Math.max(0.1, (day.tempHighF - day.tempLowF) / weekSpan);
+    const fillX = barX + leftFrac * barW;
+    const fillW = Math.min(barW - leftFrac * barW, widthFrac * barW);
+
+    const barGrad = ctx.createLinearGradient(fillX, 0, fillX + fillW, 0);
+    barGrad.addColorStop(0, tempToColor(day.tempLowF));
+    barGrad.addColorStop(0.5, tempToColor((day.tempLowF + day.tempHighF) / 2));
+    barGrad.addColorStop(1, tempToColor(day.tempHighF));
+
+    drawRoundedRect(ctx, fillX, trackY, fillW, trackH, 7);
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+
+    // High temp
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 28px ${FONT_STACK}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(formatTemp(day.tempHighF, units), W - padX - 30, midY);
+    ctx.textAlign = 'left';
+  });
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.font = `500 20px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    'NOAA / NWS · NBM · ECMWF  ·  Ad-free & private at publicsky.app',
+    W / 2,
+    H - 42,
+  );
+  ctx.textAlign = 'left';
+
+  const blob = await canvasToPngBlob(canvas);
+  const previewUrl = URL.createObjectURL(blob);
+
+  return {
+    blob,
+    previewUrl,
+    filename: `publicsky-${slugifyFilename(location.name)}-7day.png`,
+    title: `${location.name} 7-Day Forecast`,
+    text: `${location.name} 7-day weather forecast — via publicsky.app`,
   };
 }

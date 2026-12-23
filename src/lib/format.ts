@@ -98,6 +98,65 @@ export function formatFullDate(dateIso: string): string {
   }).format(dt);
 }
 
+/**
+ * Format an ISO local hour string (e.g. "2026-12-23T17:00") as "5 PM, Wednesday" (or "5 PM, Dec 23").
+ */
+export function formatHourWithWeekday(isoLocal: string): string {
+  const datePart = isoLocal.slice(0, 10);
+  const hh = Number(isoLocal.slice(11, 13));
+  const [y, m, d] = datePart.split('-').map(Number);
+  const period = hh >= 12 ? 'PM' : 'AM';
+  const h12 = Number.isFinite(hh) ? hh % 12 || 12 : 12;
+  const timeText = `${h12} ${period}`;
+
+  if ([y, m, d].every(Number.isFinite)) {
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      weekday: 'long',
+      timeZone: 'UTC',
+    }).format(dt);
+    return `${timeText}, ${weekday}`;
+  }
+  return timeText;
+}
+
+/**
+ * Format a YYYY-MM-DD date as "Saturday, Dec 26".
+ */
+export function formatWeekdayMonthDay(dateIso: string): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  if (![y, m, d].every(Number.isFinite)) return dateIso;
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(dt);
+}
+
+/**
+ * Format a YYYY-MM-DD date as "Dec 26".
+ */
+export function formatMonthDay(dateIso: string): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  if (![y, m, d].every(Number.isFinite)) return dateIso;
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(dt);
+}
+
+export function formatUvCategory(uv: number): string {
+  if (uv >= 11) return 'Extreme';
+  if (uv >= 8) return 'Very High';
+  if (uv >= 6) return 'High';
+  if (uv >= 3) return 'Moderate';
+  return 'Low';
+}
+
 export function formatRelativeAge(isoTimestamp: string): string {
   const diffMs = Date.now() - Date.parse(isoTimestamp);
   if (!Number.isFinite(diffMs) || diffMs < 60_000) return 'Just now';

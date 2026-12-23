@@ -6,19 +6,25 @@ import type { ShareCardArtifact } from './shareCardRenderer';
 interface ShareCardDialogProps {
   open: boolean;
   onClose: () => void;
+  dialogTitle?: string;
   artifact: ShareCardArtifact | null;
   loading: boolean;
   error: string | null;
   shareUrl: string;
+  forecastShareMode?: 'now' | 'weekly' | null;
+  onChangeForecastShareMode?: (mode: 'now' | 'weekly') => void;
 }
 
 export function ShareCardDialog({
   open,
   onClose,
+  dialogTitle = 'Share Weather Card',
   artifact,
   loading,
   error,
   shareUrl,
+  forecastShareMode = null,
+  onChangeForecastShareMode,
 }: ShareCardDialogProps) {
   const [copiedImage, setCopiedImage] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -104,10 +110,45 @@ export function ShareCardDialog({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Share Weather Card"
+      title={dialogTitle}
       subtitle="Clean, ad-free image ready to text or post"
     >
       <div className="space-y-4">
+        {forecastShareMode !== null && onChangeForecastShareMode && (
+          <div
+            role="tablist"
+            aria-label="Forecast share card view"
+            className="grid grid-cols-2 gap-1 rounded-xl p-1"
+            style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+          >
+            {(
+              [
+                { id: 'now', label: 'Right Now' },
+                { id: 'weekly', label: '7-Day Outlook' },
+              ] as const
+            ).map((opt) => {
+              const active = forecastShareMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onChangeForecastShareMode(opt.id)}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    boxShadow: active ? '0 1px 3px rgba(2, 6, 23, 0.16)' : 'none',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {loading ? (
           <div
             className="flex h-64 flex-col items-center justify-center gap-2 rounded-2xl text-xs"

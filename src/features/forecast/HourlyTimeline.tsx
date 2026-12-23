@@ -15,6 +15,7 @@ type HourlyMetric = 'temp' | 'precip' | 'wind' | 'uv' | 'dew';
 interface HourlyTimelineProps {
   hourly: HourlyPoint[];
   units: UnitSystem;
+  onSelectHour?: (hours: HourlyPoint[], index: number) => void;
 }
 
 const METRICS: Array<{ id: HourlyMetric; label: string }> = [
@@ -25,7 +26,7 @@ const METRICS: Array<{ id: HourlyMetric; label: string }> = [
   { id: 'dew', label: 'Dew Pt' },
 ];
 
-export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
+export function HourlyTimeline({ hourly, units, onSelectHour }: HourlyTimelineProps) {
   const [metric, setMetric] = useState<HourlyMetric>('temp');
   const slice = hourly.slice(0, 36);
 
@@ -41,7 +42,14 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
   return (
     <section aria-label="Hourly forecast" className="ps-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-tight">Next 36 Hours</h2>
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight">Next 36 Hours</h2>
+          {onSelectHour && (
+            <p className="text-3xs" style={{ color: 'var(--text-muted)' }}>
+              Tap any hour for details &amp; sharing
+            </p>
+          )}
+        </div>
         <div
           role="tablist"
           aria-label="Hourly metric"
@@ -106,11 +114,18 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
           }
 
           return (
-            <div
+            <button
               key={h.time}
-              className="flex min-w-[4.15rem] shrink-0 flex-col items-center rounded-xl px-1.5 py-2.5 text-center"
+              type="button"
+              onClick={() => onSelectHour?.(slice, idx)}
+              aria-label={`View ${formatHourLabel(h.time, idx)} forecast details: ${formatTemp(h.tempF, units)}, ${h.condition}`}
+              className="flex min-w-[4.15rem] shrink-0 cursor-pointer flex-col items-center rounded-xl px-1.5 py-2.5 text-center transition-all hover:brightness-110 active:scale-[0.97]"
               style={{
                 backgroundColor: idx === 0 ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+                border:
+                  idx === 0
+                    ? '1px solid rgba(56, 189, 248, 0.25)'
+                    : '1px solid transparent',
               }}
             >
               <span
@@ -146,7 +161,7 @@ export function HourlyTimeline({ hourly, units }: HourlyTimelineProps) {
               >
                 {subValue}
               </span>
-            </div>
+            </button>
           );
         })}
       </div>

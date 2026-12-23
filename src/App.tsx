@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { hasMovedSignificantly } from '../shared/geo';
 import type {
+  DailyPoint,
   ForecastResponse,
+  HourlyPoint,
   PushAlertPreferences,
   SavedLocation,
   TextSizePreference,
@@ -27,6 +29,7 @@ import { PushAlertsDialog } from './features/alerts/PushAlertsDialog';
 import { AlertBanner } from './features/forecast/AlertBanner';
 import { DailyForecast } from './features/forecast/DailyForecast';
 import { HeroCurrent } from './features/forecast/HeroCurrent';
+import { HourDetailDialog } from './features/forecast/HourDetailDialog';
 import { HourlyTimeline } from './features/forecast/HourlyTimeline';
 import { LazyRadarPreview } from './features/forecast/LazyRadarPreview';
 import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
@@ -37,8 +40,11 @@ import { WelcomeScreen } from './features/onboarding/WelcomeScreen';
 import { SettingsDialog } from './features/settings/SettingsDialog';
 import { ShareCardDialog } from './features/share/ShareCardDialog';
 import {
+  renderDailyShareCard,
   renderForecastShareCard,
+  renderHourlyShareCard,
   renderRadarShareCard,
+  renderWeeklyShareCard,
   type RadarSnapshotInput,
   type ShareCardArtifact,
 } from './features/share/shareCardRenderer';
@@ -51,7 +57,13 @@ const RadarView = lazy(() =>
 );
 import { ApiError, buildShareUrl, fetchForecast, parseLocationFromUrl } from './lib/api';
 import { DONATION_LABEL, DONATION_URL } from './lib/config';
-import { formatGeolocationError, formatRelativeAge, isIosDevice } from './lib/format';
+import {
+  formatDayName,
+  formatGeolocationError,
+  formatHourWithWeekday,
+  formatRelativeAge,
+  isIosDevice,
+} from './lib/format';
 import { isForecastStale } from './lib/freshness';
 import { syncActivePushSubscription } from './lib/pushClient';
 import {
@@ -124,9 +136,16 @@ export function App() {
   const lastPushSyncSigRef = useRef<string>('');
 
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareDialogTitle, setShareDialogTitle] = useState('Share Weather Card');
+  const [shareForecastMode, setShareForecastMode] = useState<'now' | 'weekly' | null>(null);
   const [shareLoading, setShareLoading] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareArtifact, setShareArtifact] = useState<ShareCardArtifact | null>(null);
+
+  const [hourDetail, setHourDetail] = useState<{
+    hours: HourlyPoint[];
+    index: number;
+  } | null>(null);
 
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -552,14 +571,19 @@ export function App() {
     savePushPreferences(prefs);
   }, []);
 
-  const handleShareForecast = async () => {
+  const handleShareForecast = async (mode: 'now' | 'weekly' = 'now') => {
     if (!forecast) return;
+    setShareDialogTitle('Share Forecast Card');
+    setShareForecastMode(mode);
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
     setShareArtifact(null);
     try {
-      const artifact = await renderForecastShareCard(forecast, units);
+      const artifact =
+        mode === 'weekly'
+          ? await renderWeeklyShareCard(forecast, units)
+          : await renderForecastShareCard(forecast, units);
       setShareArtifact(artifact);
     } catch (err: unknown) {
       setShareError(err instanceof Error ? err.message : 'Unable to generate forecast image.');
@@ -568,7 +592,48 @@ export function App() {
     }
   };
 
+  const handleShareHour = async (hour: HourlyPoint, surroundingHours: HourlyPoint[]) => {
+    if (!forecast) return;
+    setHourDetail(null);
+    setShareDialogTitle(`Share ${formatHourWithWeekday(hour.time)}`);
+    setShareForecastMode(null);
+    setShareDialogOpen(true);
+    setShareLoading(true);
+    setShareError(null);
+    setShareArtifact(null);
+    try {
+      const artifact = await renderHourlyShareCard(forecast, hour, units, surroundingHours);
+      setShareArtifact(artifact);
+    } catch (err: unknown) {
+      setShareError(err instanceof Error ? err.message : 'Unable to generate hourly card.');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
+  const handleShareDay = async (day: DailyPoint, dayIndex: number) => {
+    if (!forecast) return;
+    setShareDialogTitle(`Share ${formatDayName(day.date, dayIndex)} Forecast`);
+    setShareForecastMode(null);
+    setShareDialogOpen(true);
+    setShareLoading(true);
+    setShareError(null);
+    setShareArtifact(null);
+    try {
+      const artifact = await renderDailyShareCard(forecast, day, dayIndex, units);
+      setShareArtifact(artifact);
+    } catch (err: unknown) {
+      setShareError(err instanceof Error ? err.message : 'Unable to generate daily card.');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
   const handleShareRadar = async (snapshot: RadarSnapshotInput) => {
+    setShareDialogTitle(
+      snapshot.mapMode === 'wind' ? 'Share Wind Map Snapshot' : 'Share Radar Snapshot',
+    );
+    setShareForecastMode(null);
     setShareDialogOpen(true);
     setShareLoading(true);
     setShareError(null);
@@ -880,7 +945,7 @@ export function App() {
                   forecast={forecast}
                   units={units}
                   onOpenModelCompare={() => setModelDialogOpen(true)}
-                  onShareForecast={() => void handleShareForecast()}
+                  onShareForecast={() => void handleShareForecast('now')}
                 />
 
                 <NextHourPrecip nextHour={forecast.nextHour} units={units} />
@@ -892,9 +957,18 @@ export function App() {
                   onOpenFullRadar={() => setActiveTab('radar')}
                 />
 
-                <HourlyTimeline hourly={forecast.hourly} units={units} />
+                <HourlyTimeline
+                  hourly={forecast.hourly}
+                  units={units}
+                  onSelectHour={(hours, index) => setHourDetail({ hours, index })}
+                />
 
-                <DailyForecast daily={forecast.daily} units={units} />
+                <DailyForecast
+                  daily={forecast.daily}
+                  units={units}
+                  onShareDay={(day, idx) => void handleShareDay(day, idx)}
+                  onSelectHour={(hours, index) => setHourDetail({ hours, index })}
+                />
 
                 {/* Clean attribution & subtle voluntary support footer */}
                 <footer
@@ -1065,12 +1139,31 @@ export function App() {
         onPushStateChange={handlePushStateChange}
       />
 
+      {forecast && (
+        <HourDetailDialog
+          open={hourDetail !== null}
+          onClose={() => setHourDetail(null)}
+          locationName={locationDisplayName}
+          currentTempF={forecast.current.tempF}
+          hours={hourDetail?.hours ?? []}
+          selectedIndex={hourDetail?.index ?? 0}
+          onSelectIndex={(nextIdx) =>
+            setHourDetail((prev) => (prev ? { ...prev, index: nextIdx } : null))
+          }
+          units={units}
+          onShareHour={(hour, surrounding) => void handleShareHour(hour, surrounding)}
+        />
+      )}
+
       <ShareCardDialog
         open={shareDialogOpen}
         onClose={() => setShareDialogOpen(false)}
+        dialogTitle={shareDialogTitle}
         artifact={shareArtifact}
         loading={shareLoading}
         error={shareError}
+        forecastShareMode={shareForecastMode}
+        onChangeForecastShareMode={(mode) => void handleShareForecast(mode)}
         shareUrl={buildShareUrl(
           activeLocation.isCurrentLocation
             ? { ...activeLocation, name: locationDisplayName, state: null }

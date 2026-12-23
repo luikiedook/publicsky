@@ -1,5 +1,5 @@
-import { ChevronRight, Droplets, Sunrise, Sunset, Sun, Wind } from 'lucide-react';
-import type { DailyPoint, UnitSystem } from '../../../shared/types';
+import { ChevronRight, Droplets, Share2, Sunrise, Sunset, Sun, Wind } from 'lucide-react';
+import type { DailyPoint, HourlyPoint, UnitSystem } from '../../../shared/types';
 import { WeatherIcon } from '../../components/WeatherIcon';
 import {
   formatClockTime,
@@ -14,13 +14,20 @@ import {
 interface DailyForecastProps {
   daily: DailyPoint[];
   units: UnitSystem;
+  onShareDay?: (day: DailyPoint, dayIndex: number) => void;
+  onSelectHour?: (hours: HourlyPoint[], index: number) => void;
 }
 
 /**
  * Signature Dark Sky 7-day forecast with proportional color-coded temperature range bars
  * and accessible native <details>/<summary> expandable rows.
  */
-export function DailyForecast({ daily, units }: DailyForecastProps) {
+export function DailyForecast({
+  daily,
+  units,
+  onShareDay,
+  onSelectHour,
+}: DailyForecastProps) {
   if (daily.length === 0) return null;
 
   const weekMin = Math.min(...daily.map((d) => d.tempLowF));
@@ -99,12 +106,29 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
               </summary>
 
               <div className="px-2 pb-3 pt-1 sm:px-4">
-                <p
-                  className="text-xs leading-relaxed"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {day.summary}
-                </p>
+                <div className="flex items-start justify-between gap-3">
+                  <p
+                    className="text-xs leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {day.summary}
+                  </p>
+                  {onShareDay && (
+                    <button
+                      type="button"
+                      onClick={() => onShareDay(day, idx)}
+                      aria-label={`Share ${formatDayName(day.date, idx)} forecast card`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-2xs font-semibold transition-opacity hover:opacity-85"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <Share2 size={11} aria-hidden="true" />
+                      <span>Share {formatDayName(day.date, idx)}</span>
+                    </button>
+                  )}
+                </div>
 
                 <div className="mt-3 flex flex-wrap gap-2 text-2xs tabular-nums">
                   <span
@@ -153,29 +177,35 @@ export function DailyForecast({ daily, units }: DailyForecastProps) {
                   <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
                     {day.hourly
                       .filter((_, hIdx) => (day.hourly.length > 14 ? hIdx % 2 === 0 : true))
-                      .map((h) => (
-                        <div
-                          key={h.time}
-                          className="flex min-w-[3.5rem] shrink-0 flex-col items-center rounded-lg px-1.5 py-1.5 text-center"
-                          style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
-                        >
-                          <span
-                            className="text-3xs tabular-nums"
-                            style={{ color: 'var(--text-muted)' }}
+                      .map((h) => {
+                        const fullIdx = day.hourly.indexOf(h);
+                        return (
+                          <button
+                            key={h.time}
+                            type="button"
+                            onClick={() => onSelectHour?.(day.hourly, fullIdx >= 0 ? fullIdx : 0)}
+                            aria-label={`View ${formatDayName(day.date, idx)} ${formatHourLabel(h.time, 1)} forecast details`}
+                            className="flex min-w-[3.5rem] shrink-0 cursor-pointer flex-col items-center rounded-lg px-1.5 py-1.5 text-center transition-all hover:brightness-110 active:scale-[0.97]"
+                            style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
                           >
-                            {formatHourLabel(h.time, 1)}
-                          </span>
-                          <WeatherIcon icon={h.icon} size={15} className="my-1" />
-                          <span className="text-xs font-semibold tabular-nums">
-                            {formatTemp(h.tempF, units)}
-                          </span>
-                          {h.precipProb >= 15 && (
-                            <span className="text-3xs tabular-nums text-sky-400">
-                              {h.precipProb}%
+                            <span
+                              className="text-3xs tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {formatHourLabel(h.time, 1)}
                             </span>
-                          )}
-                        </div>
-                      ))}
+                            <WeatherIcon icon={h.icon} size={15} className="my-1" />
+                            <span className="text-xs font-semibold tabular-nums">
+                              {formatTemp(h.tempF, units)}
+                            </span>
+                            {h.precipProb >= 15 && (
+                              <span className="text-3xs tabular-nums text-sky-400">
+                                {h.precipProb}%
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                   </div>
                 )}
               </div>
