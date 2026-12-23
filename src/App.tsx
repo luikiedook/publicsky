@@ -882,7 +882,7 @@ export function App() {
                     </div>
                   }
                 >
-                  <RadarView forecast={forecast} resolvedDark={resolvedDark} />
+                  <RadarView forecast={forecast} units={units} resolvedDark={resolvedDark} />
                 </Suspense>
               </ErrorBoundary>
             )}

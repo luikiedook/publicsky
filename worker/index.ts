@@ -6,6 +6,7 @@ import { sampleLiveNexrad, unavailableGroundTruth } from './services/nexradSampl
 import { fetchNwsBundle } from './services/nws';
 import { fetchOpenMeteoForecast, fetchOpenMeteoHistory } from './services/openMeteo';
 import { fetchRadarManifest, normalizeMrmsRegion } from './services/radarManifest';
+import { fetchWindField, snapWindBounds } from './services/windField';
 
 export interface Env {
   ASSETS?: Fetcher;
@@ -278,6 +279,69 @@ async function handleRadarManifest(request: Request, env: Env, ctx: ExecutionCon
   return response;
 }
 
+async function handleWindField(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const south = Number(url.searchParams.get('south'));
+  const west = Number(url.searchParams.get('west'));
+  const north = Number(url.searchParams.get('north'));
+  const east = Number(url.searchParams.get('east'));
+
+  if (
+    !Number.isFinite(south) ||
+    !Number.isFinite(west) ||
+    !Number.isFinite(north) ||
+    !Number.isFinite(east) ||
+    south < -90 ||
+    north > 90 ||
+    west < -360 ||
+    east > 360
+  ) {
+    return jsonResponse(
+      { error: 'Valid south, west, north, and east bounds are required.' },
+      400,
+    );
+  }
+
+  const snapped = snapWindBounds({ south, west, north, east });
+  const forceRefresh = url.searchParams.has('nocache');
+  const cache = getEdgeCache();
+  const cacheKeyUrl = new URL(request.url);
+  cacheKeyUrl.search = `?south=${snapped.south}&west=${snapped.west}&north=${snapped.north}&east=${snapped.east}`;
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const cachedAtHeader = cached.headers.get('X-PublicSky-Cached-At');
+      const cachedAtMs = cachedAtHeader ? Number(cachedAtHeader) : null;
+      // 2-minute floor on forced wind refreshes so upstream Open-Meteo quota is well-protected
+      if (!forceRefresh || (cachedAtMs !== null && Date.now() - cachedAtMs < 120_000)) {
+        return cached;
+      }
+    }
+  }
+
+  const userAgent = env.NWS_USER_AGENT || DEFAULT_UA;
+  const field = await fetchWindField(snapped, userAgent);
+  if (!field) {
+    return jsonResponse(
+      { error: 'Unable to retrieve live wind field right now. Please try again shortly.' },
+      502,
+    );
+  }
+
+  const response = jsonResponse(field, 200, 'public, max-age=1800, stale-while-revalidate=1800', {
+    'X-PublicSky-Cache': 'MISS',
+    'X-PublicSky-Cached-At': String(Date.now()),
+  });
+
+  if (cache) {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+
+  return response;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -302,6 +366,9 @@ export default {
       }
       if (url.pathname === '/api/radar') {
         return handleRadarManifest(request, env, ctx);
+      }
+      if (url.pathname === '/api/wind') {
+        return handleWindField(request, env, ctx);
       }
       if (url.pathname === '/api/health') {
         return jsonResponse({ status: 'ok', service: 'publicsky' }, 200);

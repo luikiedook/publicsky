@@ -1,5 +1,6 @@
 import type {
   ForecastResponse,
+  RadarMapMode,
   RadarPaletteId,
   SavedLocation,
   TextSizePreference,
@@ -17,6 +18,7 @@ const KEYS = {
   lastForecastPrefix: 'publicsky:last-forecast:',
   radarPalette: 'publicsky:radar-palette:v1',
   radarClouds: 'publicsky:radar-clouds:v1',
+  radarMode: 'publicsky:radar-mode:v1',
   dismissedAlerts: 'publicsky:dismissed-alerts:v1',
 };
 
@@ -184,6 +186,24 @@ export function loadRadarClouds(): boolean {
 export function saveRadarClouds(enabled: boolean): void {
   try {
     localStorage.setItem(KEYS.radarClouds, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRadarMode(): RadarMapMode {
+  try {
+    const raw = localStorage.getItem(KEYS.radarMode);
+    if (raw === 'wind' || raw === 'radar') return raw;
+  } catch {
+    // ignore
+  }
+  return 'radar';
+}
+
+export function saveRadarMode(mode: RadarMapMode): void {
+  try {
+    localStorage.setItem(KEYS.radarMode, mode);
   } catch {
     // ignore
   }

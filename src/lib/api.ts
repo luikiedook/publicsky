@@ -4,6 +4,8 @@ import type {
   HistoryResponse,
   RadarManifestResponse,
   SavedLocation,
+  WindFieldBounds,
+  WindFieldResponse,
 } from '../../shared/types';
 
 export class ApiError extends Error {
@@ -95,6 +97,47 @@ export async function fetchRadarManifest(
   }
   const data = (await res.json()) as RadarManifestResponse;
   radarManifestCache.set(region, { fetchedAt: Date.now(), data });
+  return data;
+}
+
+const windFieldCache = new Map<string, { fetchedAt: number; data: WindFieldResponse }>();
+const WIND_CLIENT_CACHE_MS = 5 * 60_000;
+
+export async function fetchWindField(
+  bounds: WindFieldBounds,
+  options?: { nocache?: boolean; signal?: AbortSignal },
+): Promise<WindFieldResponse> {
+  const key = [
+    bounds.south.toFixed(2),
+    bounds.west.toFixed(2),
+    bounds.north.toFixed(2),
+    bounds.east.toFixed(2),
+  ].join(',');
+
+  const cached = windFieldCache.get(key);
+  if (!options?.nocache && cached && Date.now() - cached.fetchedAt < WIND_CLIENT_CACHE_MS) {
+    return cached.data;
+  }
+
+  const params = new URLSearchParams({
+    south: bounds.south.toFixed(2),
+    west: bounds.west.toFixed(2),
+    north: bounds.north.toFixed(2),
+    east: bounds.east.toFixed(2),
+  });
+  if (options?.nocache) params.set('nocache', '1');
+
+  const res = await fetch(`/api/wind?${params.toString()}`, { signal: options?.signal });
+  if (!res.ok) {
+    throw new ApiError('Failed to load wind field', res.status);
+  }
+  const data = (await res.json()) as WindFieldResponse;
+  windFieldCache.set(key, { fetchedAt: Date.now(), data });
+  // Keep in-memory client cache bounded
+  if (windFieldCache.size > 16) {
+    const oldestKey = windFieldCache.keys().next().value;
+    if (oldestKey) windFieldCache.delete(oldestKey);
+  }
   return data;
 }
 

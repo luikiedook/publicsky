@@ -29,6 +29,36 @@ export type UnitSystem = 'imperial' | 'metric';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type TextSizePreference = 'default' | 'large' | 'xlarge';
 export type RadarPaletteId = 'darksky' | 'universal-blue' | 'classic' | 'nexrad';
+export type RadarMapMode = 'radar' | 'wind';
+
+export interface WindFieldBounds {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+export interface WindFieldFrame {
+  /** UTC ISO timestamp for this frame (e.g. "2026-12-23T03:15:00Z"). */
+  time: string;
+  /** Hours from now (0 for live current conditions, 3..24 for forecast steps). */
+  offsetHours: number;
+  /** Row-major south-to-north, west-to-east eastward wind component (mph, + = blowing East). */
+  u: number[];
+  /** Row-major south-to-north, west-to-east northward wind component (mph, + = blowing North). */
+  v: number[];
+  /** Row-major south-to-north, west-to-east 10m wind gusts (mph). */
+  gust: number[];
+}
+
+export interface WindFieldResponse {
+  provider: 'open-meteo';
+  generatedAt: string;
+  rows: number;
+  cols: number;
+  bounds: WindFieldBounds;
+  frames: WindFieldFrame[];
+}
 
 export interface RadarManifestFrame {
   id: string;
