@@ -6,6 +6,7 @@ import { sampleLiveNexrad, unavailableGroundTruth } from './services/nexradSampl
 import { fetchNwsBundle } from './services/nws';
 import { fetchOpenMeteoForecast, fetchOpenMeteoHistory } from './services/openMeteo';
 import { fetchRadarManifest, normalizeMrmsRegion } from './services/radarManifest';
+import { fetchLightningFlashes } from './services/lightning';
 import { fetchWindField, snapWindBounds } from './services/windField';
 
 export interface Env {
@@ -342,6 +343,31 @@ async function handleWindField(request: Request, env: Env, ctx: ExecutionContext
   return response;
 }
 
+async function handleLightning(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const region = normalizeMrmsRegion(url.searchParams.get('region'));
+  const rawLat = url.searchParams.get('lat');
+  const rawLon = url.searchParams.get('lon');
+  const focusLat = rawLat !== null ? Number(rawLat) : undefined;
+  const focusLon = rawLon !== null ? Number(rawLon) : undefined;
+  const validLat = focusLat !== undefined && Number.isFinite(focusLat) ? focusLat : undefined;
+  const validLon = focusLon !== undefined && Number.isFinite(focusLon) ? focusLon : undefined;
+
+  const cache = getEdgeCache();
+  const userAgent = env.NWS_USER_AGENT || DEFAULT_UA;
+  const payload = await fetchLightningFlashes(region, userAgent, cache, ctx, validLat, validLon);
+
+  // Short cache while backfilling cold granules; 20s cache once full 10-minute window is warm
+  const cacheControl =
+    payload.pendingGranules > 0
+      ? 'no-store'
+      : 'public, max-age=20, stale-while-revalidate=30';
+
+  return jsonResponse(payload, 200, cacheControl, {
+    'X-PublicSky-Lightning-Sat': payload.satellite,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -369,6 +395,9 @@ export default {
       }
       if (url.pathname === '/api/wind') {
         return handleWindField(request, env, ctx);
+      }
+      if (url.pathname === '/api/lightning') {
+        return handleLightning(request, env, ctx);
       }
       if (url.pathname === '/api/health') {
         return jsonResponse({ status: 'ok', service: 'publicsky' }, 200);

@@ -13,9 +13,11 @@ import {
   RefreshCw,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   ForecastResponse,
+  LightningFlash,
   RadarManifestResponse,
   RadarMapMode,
   RadarPaletteId,
@@ -24,17 +26,26 @@ import type {
   WindFieldResponse,
 } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
-import { fetchRadarManifest, fetchWindField } from '../../lib/api';
+import { fetchLightning, fetchRadarManifest, fetchWindField } from '../../lib/api';
 import { formatWind } from '../../lib/format';
 import { isTimestampStale, RADAR_STALE_MS } from '../../lib/freshness';
 import {
   loadRadarClouds,
+  loadRadarLightning,
   loadRadarMode,
   loadRadarPalette,
   saveRadarClouds,
+  saveRadarLightning,
   saveRadarMode,
   saveRadarPalette,
 } from '../../lib/storage';
+import {
+  buildLightningGeoJson,
+  findNearestLightning,
+  formatLightningAge,
+  formatLightningDistance,
+  NOWCOAST_LIGHTNING_DENSITY_TILE_URL,
+} from './lightningHelpers';
 import {
   buildClientFallbackManifest,
   ensureCloudTileProtocol,
@@ -83,6 +94,12 @@ const WIND_LYR_A = 'ps-wind-heatmap-lyr-a';
 const WIND_SRC_B = 'ps-wind-heatmap-src-b';
 const WIND_LYR_B = 'ps-wind-heatmap-lyr-b';
 const WIND_END_HOLD_MS = 650;
+const LIGHTNING_POLL_MS = 45_000;
+const NLDN_SRC_ID = 'ps-nldn-density-src';
+const NLDN_LYR_ID = 'ps-nldn-density-lyr';
+const GLM_SRC_ID = 'ps-glm-flashes-src';
+const GLM_GLOW_LYR_ID = 'ps-glm-flashes-glow-lyr';
+const GLM_CORE_LYR_ID = 'ps-glm-flashes-core-lyr';
 
 function getMapViewportBounds(map: maplibregl.Map): WindFieldBounds {
   const b = map.getBounds();
@@ -108,6 +125,11 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   const [palette, setPalette] = useState<RadarPaletteId>(() => loadRadarPalette());
   const [paletteMenuOpen, setPaletteMenuOpen] = useState(false);
   const [showClouds, setShowClouds] = useState<boolean>(() => loadRadarClouds());
+  const [showLightning, setShowLightning] = useState<boolean>(() => loadRadarLightning());
+  const [lightningFlashes, setLightningFlashes] = useState<LightningFlash[]>([]);
+  const [lightningUpdatedAtSec, setLightningUpdatedAtSec] = useState<number>(() =>
+    Math.floor(Date.now() / 1000),
+  );
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [speedIdx, setSpeedIdx] = useState(1);
@@ -136,6 +158,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
   const loadedHeatmapKeyBRef = useRef<string | null>(null);
 
   const windAbortRef = useRef<AbortController | null>(null);
+  const lightningAbortRef = useRef<AbortController | null>(null);
   const windFieldRef = useRef<WindFieldResponse | null>(null);
   windFieldRef.current = windField;
   const windPlayPosRef = useRef<number>(windPlayPos);
@@ -272,6 +295,71 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     return () => controller.abort();
   }, [loadManifest]);
 
+  // Fetch live NOAA GOES-19/18 GLM individual lightning flashes when Lightning is toggled ON
+  const loadLightning = useCallback(
+    async (signal?: AbortSignal): Promise<number> => {
+      try {
+        const data = await fetchLightning(regionKey, lat, lon, { signal });
+        if (!signal?.aborted) {
+          setLightningFlashes(data.flashes);
+          setLightningUpdatedAtSec(Math.floor(Date.now() / 1000));
+          return data.pendingGranules;
+        }
+      } catch {
+        // Keep existing flashes + nowCOAST NLDN density fallback intact on transient errors
+      }
+      return 0;
+    },
+    [regionKey, lat, lon],
+  );
+
+  useEffect(() => {
+    if (!showLightning || mapMode !== 'radar') {
+      lightningAbortRef.current?.abort();
+      return;
+    }
+
+    let cancelled = false;
+    let backfillTimer: number | null = null;
+    let backfillSteps = 0;
+
+    const runFetch = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      lightningAbortRef.current?.abort();
+      const controller = new AbortController();
+      lightningAbortRef.current = controller;
+      const pending = await loadLightning(controller.signal);
+      if (!cancelled && pending > 0 && backfillSteps < 3) {
+        backfillSteps += 1;
+        backfillTimer = window.setTimeout(() => {
+          void runFetch();
+        }, 350);
+      }
+    };
+
+    void runFetch();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        backfillSteps = 0;
+        void runFetch();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const pollId = window.setInterval(() => {
+      backfillSteps = 0;
+      void runFetch();
+    }, LIGHTNING_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      if (backfillTimer !== null) window.clearTimeout(backfillTimer);
+      lightningAbortRef.current?.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(pollId);
+    };
+  }, [showLightning, mapMode, loadLightning]);
+
   // Fetch regional 10m wind field for the current map viewport
   const loadWindForViewport = useCallback(async (nocache = false) => {
     const map = mapRef.current;
@@ -390,6 +478,7 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
 
     return () => {
       windAbortRef.current?.abort();
+      lightningAbortRef.current?.abort();
       mountedRadarIdsRef.current = [];
       mountedSatIdsRef.current = [];
       loadedHeatmapKeyARef.current = null;
@@ -431,7 +520,11 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     }
     mountedRadarIdsRef.current = [];
 
-    const beforeId = findRadarInsertBeforeId(map);
+    const beforeId = map.getLayer(NLDN_LYR_ID)
+      ? NLDN_LYR_ID
+      : map.getLayer(GLM_GLOW_LYR_ID)
+        ? GLM_GLOW_LYR_ID
+        : findRadarInsertBeforeId(map);
     const activeOpacity = mapModeRef.current === 'radar' ? (resolvedDark ? 0.8 : 0.74) : 0;
     const activeIdx = Math.min(activeIdxRef.current, Math.max(0, timeline.frames.length - 1));
 
@@ -586,6 +679,122 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     };
   }, [mapReady, mapMode, loadWindForViewport]);
 
+  // 6b. Mount / remove dual NOAA lightning layers (nowCOAST NLDN density + GOES GLM flashes)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const removeLightningLayers = () => {
+      if (map.getLayer(GLM_CORE_LYR_ID)) map.removeLayer(GLM_CORE_LYR_ID);
+      if (map.getLayer(GLM_GLOW_LYR_ID)) map.removeLayer(GLM_GLOW_LYR_ID);
+      if (map.getSource(GLM_SRC_ID)) map.removeSource(GLM_SRC_ID);
+      if (map.getLayer(NLDN_LYR_ID)) map.removeLayer(NLDN_LYR_ID);
+      if (map.getSource(NLDN_SRC_ID)) map.removeSource(NLDN_SRC_ID);
+    };
+
+    // Completely unmount when user toggles lightning OFF (zero tile fetches or GPU layers)
+    if (!showLightning) {
+      removeLightningLayers();
+      return;
+    }
+
+    const visibleNow = mapMode === 'radar';
+    const beforeId = findRadarInsertBeforeId(map);
+    const nldnOpacity = visibleNow ? (resolvedDark ? 0.44 : 0.36) : 0;
+
+    if (!map.getSource(NLDN_SRC_ID)) {
+      map.addSource(NLDN_SRC_ID, {
+        type: 'raster',
+        tiles: [NOWCOAST_LIGHTNING_DENSITY_TILE_URL],
+        tileSize: 512,
+      });
+    }
+    if (!map.getLayer(NLDN_LYR_ID)) {
+      map.addLayer(
+        {
+          id: NLDN_LYR_ID,
+          type: 'raster',
+          source: NLDN_SRC_ID,
+          paint: {
+            'raster-opacity': nldnOpacity,
+            'raster-opacity-transition': { duration: 220, delay: 0 },
+            'raster-fade-duration': 0,
+            'raster-resampling': 'linear',
+          },
+        },
+        beforeId,
+      );
+    } else {
+      map.setPaintProperty(NLDN_LYR_ID, 'raster-opacity', nldnOpacity);
+    }
+
+    const geojson = buildLightningGeoJson(lightningFlashes, lightningUpdatedAtSec);
+    const existingGlmSrc = map.getSource(GLM_SRC_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!existingGlmSrc) {
+      map.addSource(GLM_SRC_ID, {
+        type: 'geojson',
+        data: geojson,
+      });
+    } else {
+      existingGlmSrc.setData(geojson);
+    }
+
+    const visibility: 'visible' | 'none' = visibleNow ? 'visible' : 'none';
+
+    if (!map.getLayer(GLM_GLOW_LYR_ID)) {
+      map.addLayer(
+        {
+          id: GLM_GLOW_LYR_ID,
+          type: 'circle',
+          source: GLM_SRC_ID,
+          layout: { visibility },
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['get', 'ageMin'], 0, 10.5, 4, 6.5, 10, 0],
+            'circle-color': '#fde047',
+            'circle-blur': 0.85,
+            'circle-opacity': ['interpolate', ['linear'], ['get', 'ageMin'], 0, 0.48, 4, 0.16, 10, 0],
+          },
+        },
+        beforeId,
+      );
+    } else {
+      map.setLayoutProperty(GLM_GLOW_LYR_ID, 'visibility', visibility);
+    }
+
+    if (!map.getLayer(GLM_CORE_LYR_ID)) {
+      map.addLayer(
+        {
+          id: GLM_CORE_LYR_ID,
+          type: 'circle',
+          source: GLM_SRC_ID,
+          layout: { visibility },
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['get', 'ageMin'], 0, 3.8, 3, 3.1, 10, 2.3],
+            'circle-color': [
+              'interpolate',
+              ['linear'],
+              ['get', 'ageMin'],
+              0,
+              '#fef9c3',
+              2,
+              '#facc15',
+              6,
+              '#f59e0b',
+              10,
+              '#ea580c',
+            ],
+            'circle-stroke-width': 1,
+            'circle-stroke-color': resolvedDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(120, 53, 15, 0.65)',
+            'circle-opacity': ['interpolate', ['linear'], ['get', 'ageMin'], 0, 0.96, 5, 0.78, 10, 0.45],
+          },
+        },
+        beforeId,
+      );
+    } else {
+      map.setLayoutProperty(GLM_CORE_LYR_ID, 'visibility', visibility);
+    }
+  }, [mapReady, showLightning, mapMode, resolvedDark, lightningFlashes, lightningUpdatedAtSec]);
+
   // 7. Sync dual-layer wind heatmap whenever mode, field, theme, or paused scrub position changes
   useEffect(() => {
     if (!mapReady) return;
@@ -739,6 +948,11 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
 
   const windLegendTicks = useMemo(() => getWindLegendTicks(units), [units]);
 
+  const nearestLightning = useMemo(() => {
+    if (!showLightning || lightningFlashes.length === 0) return null;
+    return findNearestLightning(lightningFlashes, lat, lon, lightningUpdatedAtSec, 35);
+  }, [showLightning, lightningFlashes, lat, lon, lightningUpdatedAtSec]);
+
   const handleSelectMode = (next: RadarMapMode) => {
     setMapMode(next);
     saveRadarMode(next);
@@ -769,6 +983,9 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
       void loadWindForViewport(true);
     } else {
       void loadManifest(true);
+      if (showLightning) {
+        void loadLightning();
+      }
     }
   };
 
@@ -782,6 +999,14 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
     setShowClouds((prev) => {
       const next = !prev;
       saveRadarClouds(next);
+      return next;
+    });
+  };
+
+  const handleToggleLightning = () => {
+    setShowLightning((prev) => {
+      const next = !prev;
+      saveRadarLightning(next);
       return next;
     });
   };
@@ -908,11 +1133,38 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
                       <Cloud size={10} aria-hidden="true" /> Clouds
                     </span>
                   )}
+                  {showLightning && (
+                    <span className="inline-flex items-center gap-1 text-amber-300">
+                      <Zap size={10} aria-hidden="true" /> Lightning
+                    </span>
+                  )}
                 </div>
               ) : (
-                <div className="mt-1 text-3xs text-slate-400">Official NOAA MRMS</div>
+                <div className="mt-1 flex items-center gap-3 text-3xs text-slate-400">
+                  <span>Official NOAA MRMS</span>
+                  {showLightning && (
+                    <span className="inline-flex items-center gap-1 text-amber-300">
+                      <Zap size={10} aria-hidden="true" /> Lightning
+                    </span>
+                  )}
+                </div>
               )}
             </div>
+
+            {/* Auto-appearing nearby lightning proximity pill (hidden when skies are quiet) */}
+            {nearestLightning && (
+              <div
+                role="status"
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-950/85 px-3 py-1.5 text-2xs font-medium text-amber-200 backdrop-blur-md shadow-lg"
+              >
+                <Zap size={12} className="shrink-0 text-amber-400" fill="currentColor" aria-hidden="true" />
+                <span className="tabular-nums">
+                  Lightning {formatLightningDistance(nearestLightning.distanceMiles, units)}{' '}
+                  {nearestLightning.compass}
+                </span>
+                <span className="text-amber-300/75">· {formatLightningAge(nearestLightning.ageSec)}</span>
+              </div>
+            )}
           </>
         ) : (
           /* Minimal, airy single-pill live Wind readout (tap anywhere on map to inspect) */
@@ -1007,6 +1259,25 @@ export function RadarView({ forecast, units, resolvedDark }: RadarViewProps) {
             aria-hidden="true"
           />
         </button>
+
+        {mapMode === 'radar' && (
+          <button
+            type="button"
+            onClick={handleToggleLightning}
+            aria-pressed={showLightning}
+            aria-label={showLightning ? 'Hide live lightning tracker' : 'Show live lightning tracker'}
+            title={showLightning ? 'Hide live lightning (GOES GLM + NLDN)' : 'Show live lightning (GOES GLM + NLDN)'}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl backdrop-blur-md shadow-md transition-colors"
+            style={{
+              backgroundColor: showLightning
+                ? 'rgba(250, 204, 21, 0.92)'
+                : 'rgba(2, 6, 23, 0.80)',
+              color: showLightning ? '#020617' : '#f1f5f9',
+            }}
+          >
+            <Zap size={16} fill={showLightning ? 'currentColor' : 'none'} aria-hidden="true" />
+          </button>
+        )}
 
         {mapMode === 'radar' && isLibreWxr && timeline.satellites.length > 0 && (
           <button

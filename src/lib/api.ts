@@ -2,6 +2,7 @@ import type {
   ForecastResponse,
   GeocodeResult,
   HistoryResponse,
+  LightningResponse,
   RadarManifestResponse,
   SavedLocation,
   WindFieldBounds,
@@ -139,6 +140,24 @@ export async function fetchWindField(
     if (oldestKey) windFieldCache.delete(oldestKey);
   }
   return data;
+}
+
+export async function fetchLightning(
+  region: 'conus' | 'alaska' | 'hawaii' | 'carib',
+  lat?: number,
+  lon?: number,
+  options?: { signal?: AbortSignal },
+): Promise<LightningResponse> {
+  const params = new URLSearchParams({ region });
+  if (lat !== undefined && lon !== undefined && Number.isFinite(lat) && Number.isFinite(lon)) {
+    params.set('lat', lat.toFixed(3));
+    params.set('lon', lon.toFixed(3));
+  }
+  const res = await fetch(`/api/lightning?${params.toString()}`, { signal: options?.signal });
+  if (!res.ok) {
+    throw new ApiError('Failed to load lightning detections', res.status);
+  }
+  return (await res.json()) as LightningResponse;
 }
 
 export function parseLocationFromUrl(): SavedLocation | null {

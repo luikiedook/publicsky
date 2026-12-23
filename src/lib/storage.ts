@@ -18,6 +18,7 @@ const KEYS = {
   lastForecastPrefix: 'publicsky:last-forecast:',
   radarPalette: 'publicsky:radar-palette:v1',
   radarClouds: 'publicsky:radar-clouds:v1',
+  radarLightning: 'publicsky:radar-lightning:v1',
   radarMode: 'publicsky:radar-mode:v1',
   dismissedAlerts: 'publicsky:dismissed-alerts:v1',
 };
@@ -186,6 +187,25 @@ export function loadRadarClouds(): boolean {
 export function saveRadarClouds(enabled: boolean): void {
   try {
     localStorage.setItem(KEYS.radarClouds, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRadarLightning(): boolean {
+  try {
+    const raw = localStorage.getItem(KEYS.radarLightning);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function saveRadarLightning(enabled: boolean): void {
+  try {
+    localStorage.setItem(KEYS.radarLightning, enabled ? '1' : '0');
   } catch {
     // ignore
   }

@@ -60,6 +60,21 @@ export interface WindFieldResponse {
   frames: WindFieldFrame[];
 }
 
+export interface LightningFlash {
+  lat: number;
+  lon: number;
+  timeEpochSec: number;
+}
+
+export interface LightningResponse {
+  provider: 'noaa-goes-glm';
+  satellite: 'GOES-19' | 'GOES-18';
+  generatedAt: string;
+  windowMinutes: number;
+  pendingGranules: number;
+  flashes: LightningFlash[];
+}
+
 export interface RadarManifestFrame {
   id: string;
   timeEpochSec: number;
