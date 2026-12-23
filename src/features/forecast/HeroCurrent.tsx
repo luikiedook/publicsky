@@ -1,4 +1,5 @@
 import { CheckCircle2, Compass, Droplets, Eye, Gauge, Layers, Share2, Sun, Wind } from 'lucide-react';
+import { getMoonPhase } from '../../../shared/moon';
 import type { ForecastResponse, UnitSystem } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import { WeatherIcon } from '../../components/WeatherIcon';
@@ -23,8 +24,9 @@ export function HeroCurrent({
   onOpenModelCompare,
   onShareForecast,
 }: HeroCurrentProps) {
-  const { current, daily, confidence, degradedNws } = forecast;
+  const { current, daily, confidence, degradedNws, location } = forecast;
   const today = daily[0];
+  const currentMoonPhase = getMoonPhase(new Date(forecast.fetchedAt)).phase;
 
   const badgeTone =
     confidence.level === 'high'
@@ -49,7 +51,13 @@ export function HeroCurrent({
     <section aria-label="Current conditions" className="ps-card p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-4">
-          <WeatherIcon icon={current.icon} size={56} className="shrink-0" />
+          <WeatherIcon
+            icon={current.icon}
+            size={56}
+            moonPhase={currentMoonPhase}
+            latitude={location.lat}
+            className="shrink-0"
+          />
           <div>
             <div className="flex items-baseline gap-2.5">
               <span className="text-6xl font-light tracking-tighter tabular-nums leading-none">

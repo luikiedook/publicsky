@@ -11,12 +11,14 @@ import {
   Sunset,
   Wind,
 } from 'lucide-react';
+import { getMoonPhaseForLocalIso } from '../../../shared/moon';
 import type {
   ForecastResponse,
   HistoryResponse,
   SavedLocation,
   UnitSystem,
 } from '../../../shared/types';
+import { MoonPhaseGraphic } from '../../components/MoonPhaseGraphic';
 import { WeatherIcon } from '../../components/WeatherIcon';
 import { fetchHistory } from '../../lib/api';
 import {
@@ -115,6 +117,10 @@ export function TimeMachineView({
   }, [history, validCurrentHour]);
 
   const elapsedLabel = history ? formatElapsedSinceDate(history.date, todayDateIso) : '';
+  const historyMoon = useMemo(
+    () => (history ? getMoonPhaseForLocalIso(history.date) : null),
+    [history],
+  );
 
   return (
     <section aria-label="Time Machine historical weather" className="space-y-4">
@@ -258,7 +264,7 @@ export function TimeMachineView({
             </div>
 
             <dl
-              className="mt-4 grid grid-cols-2 gap-2.5 pt-4 sm:grid-cols-5"
+              className="mt-4 grid grid-cols-2 gap-2.5 pt-4 sm:grid-cols-3 lg:grid-cols-6"
               style={{ borderTop: '1px solid var(--border-hairline)' }}
             >
               <SummaryChip label="Daily Mean" value={formatTemp(history.summary.tempMeanF, units)} />
@@ -282,6 +288,20 @@ export function TimeMachineView({
                 label="Sunset"
                 value={formatClockTime(history.summary.sunset)}
               />
+              {historyMoon && (
+                <SummaryChip
+                  icon={
+                    <MoonPhaseGraphic
+                      phase={historyMoon.phase}
+                      size={15}
+                      southernHemisphere={location.lat < 0}
+                      showGlow={false}
+                    />
+                  }
+                  label={`Moon (${historyMoon.illuminationPct}%)`}
+                  value={historyMoon.phaseName}
+                />
+              )}
             </dl>
           </div>
 

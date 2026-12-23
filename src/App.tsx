@@ -33,6 +33,7 @@ import { HourDetailDialog } from './features/forecast/HourDetailDialog';
 import { HourlyTimeline } from './features/forecast/HourlyTimeline';
 import { LazyRadarPreview } from './features/forecast/LazyRadarPreview';
 import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
+import { MoonCard } from './features/forecast/MoonCard';
 import { NextHourPrecip } from './features/forecast/NextHourPrecip';
 import { LocationDialog } from './features/locations/LocationDialog';
 import { InstallPromptBanner } from './features/onboarding/InstallPromptBanner';
@@ -1046,16 +1047,20 @@ export function App() {
                 <HourlyTimeline
                   hourly={forecast.hourly}
                   units={units}
+                  latitude={forecast.location.lat}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
                 />
 
                 <DailyForecast
                   daily={forecast.daily}
                   units={units}
+                  latitude={forecast.location.lat}
                   highlightedDayDate={highlightedDayDate}
                   onShareDay={(day, idx) => void handleShareDay(day, idx)}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
                 />
+
+                <MoonCard forecast={forecast} units={units} />
 
                 {/* Clean attribution & subtle voluntary support footer */}
                 <footer
@@ -1231,6 +1236,7 @@ export function App() {
           open={hourDetail !== null}
           onClose={() => setHourDetail(null)}
           locationName={locationDisplayName}
+          latitude={forecast.location.lat}
           currentTempF={forecast.current.tempF}
           hours={hourDetail?.hours ?? []}
           selectedIndex={hourDetail?.index ?? 0}

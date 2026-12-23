@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getMoonPhaseForLocalIso } from '../../../shared/moon';
 import type { HourlyPoint, UnitSystem } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import { WeatherIcon } from '../../components/WeatherIcon';
@@ -15,6 +16,7 @@ type HourlyMetric = 'temp' | 'precip' | 'wind' | 'uv' | 'dew';
 interface HourlyTimelineProps {
   hourly: HourlyPoint[];
   units: UnitSystem;
+  latitude?: number;
   onSelectHour?: (hours: HourlyPoint[], index: number) => void;
 }
 
@@ -26,7 +28,7 @@ const METRICS: Array<{ id: HourlyMetric; label: string }> = [
   { id: 'dew', label: 'Dew Pt' },
 ];
 
-export function HourlyTimeline({ hourly, units, onSelectHour }: HourlyTimelineProps) {
+export function HourlyTimeline({ hourly, units, latitude, onSelectHour }: HourlyTimelineProps) {
   const [metric, setMetric] = useState<HourlyMetric>('temp');
   const slice = hourly.slice(0, 36);
 
@@ -136,7 +138,16 @@ export function HourlyTimeline({ hourly, units, onSelectHour }: HourlyTimelinePr
               </span>
 
               <div className="my-2">
-                <WeatherIcon icon={h.icon} size={20} />
+                <WeatherIcon
+                  icon={h.icon}
+                  size={20}
+                  moonPhase={
+                    h.icon === 'clear-night' || h.icon === 'partly-cloudy-night'
+                      ? getMoonPhaseForLocalIso(h.time).phase
+                      : undefined
+                  }
+                  latitude={latitude}
+                />
               </div>
 
               <div className="flex h-12 w-2.5 items-end rounded-full bg-current/10 overflow-hidden">

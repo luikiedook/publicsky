@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Droplets, Share2 } from 'lucide-react';
+import { getMoonPhaseForLocalIso } from '../../../shared/moon';
 import type { HourlyPoint, UnitSystem } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import { ModalDialog } from '../../components/ModalDialog';
@@ -19,6 +20,7 @@ interface HourDetailDialogProps {
   open: boolean;
   onClose: () => void;
   locationName: string;
+  latitude?: number;
   currentTempF: number;
   hours: HourlyPoint[];
   selectedIndex: number;
@@ -35,6 +37,7 @@ export function HourDetailDialog({
   open,
   onClose,
   locationName,
+  latitude,
   currentTempF,
   hours,
   selectedIndex,
@@ -87,6 +90,9 @@ export function HourDetailDialog({
         ? formatPrecipAmount(hour.precipIn, units)
         : null;
 
+  const isNightMoon = hour.icon === 'clear-night' || hour.icon === 'partly-cloudy-night';
+  const hourMoon = isNightMoon ? getMoonPhaseForLocalIso(hour.time) : null;
+
   const detailRows: Array<{ label: string; value: string; tone?: string }> = [
     { label: 'Feels Like', value: formatTemp(hour.feelsLikeF, units) },
     {
@@ -105,6 +111,14 @@ export function HourDetailDialog({
       label: 'UV Index',
       value: `${Math.round(hour.uvIndex)} (${formatUvCategory(hour.uvIndex)})`,
     },
+    ...(hourMoon
+      ? [
+          {
+            label: 'Moon Phase',
+            value: `${hourMoon.phaseName} (${hourMoon.illuminationPct}%)`,
+          },
+        ]
+      : []),
   ];
 
   const handleShareClick = () => {
@@ -125,7 +139,13 @@ export function HourDetailDialog({
           }}
         >
           <div className="flex items-center justify-center gap-4">
-            <WeatherIcon icon={hour.icon} size={52} className="shrink-0" />
+            <WeatherIcon
+              icon={hour.icon}
+              size={52}
+              moonPhase={hourMoon?.phase}
+              latitude={latitude}
+              className="shrink-0"
+            />
             <span className="text-5xl font-light tracking-tight tabular-nums leading-none">
               {formatTemp(hour.tempF, units)}
             </span>

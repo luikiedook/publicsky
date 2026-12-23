@@ -1,3 +1,4 @@
+import { getMoonPhase, getMoonPhaseForLocalIso } from '../../../shared/moon';
 import type {
   DailyPoint,
   ForecastResponse,
@@ -202,12 +203,143 @@ function drawCloudShape(
   ctx.restore();
 }
 
+function drawRealisticMoonOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  rawPhase: number,
+  southernHemisphere = false,
+): void {
+  const p = ((rawPhase % 1) + 1) % 1;
+  const illumination = (1 - Math.cos(p * Math.PI * 2)) / 2;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (southernHemisphere) {
+    ctx.rotate(Math.PI);
+  }
+
+  // Soft silver-blue lunar halo scaled by illumination
+  if (illumination > 0.08 && r >= 16) {
+    const halo = ctx.createRadialGradient(0, 0, r * 0.7, 0, 0, r * 1.9);
+    halo.addColorStop(0, `rgba(226, 232, 240, ${(0.1 + illumination * 0.28).toFixed(3)})`);
+    halo.addColorStop(1, 'rgba(226, 232, 240, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Clip to circular lunar disc
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Dark hemisphere earthshine base
+  const earthshine = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+  earthshine.addColorStop(0, '#263552');
+  earthshine.addColorStop(0.75, '#162138');
+  earthshine.addColorStop(1, '#0e1629');
+  ctx.fillStyle = earthshine;
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+
+  // Sunlit hemisphere via exact 3D elliptical terminator projection
+  if (p >= 0.01 && p <= 0.99) {
+    ctx.save();
+    ctx.beginPath();
+    if (Math.abs(p - 0.5) < 0.01) {
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+    } else {
+      const cosT = Math.cos(p * Math.PI * 2);
+      const rx = Math.abs(cosT) * r;
+      if (p < 0.5) {
+        // Waxing: right outer limb clockwise from top (-PI/2) to bottom (+PI/2)
+        ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);
+        // Terminator ellipse from bottom (+PI/2) back to top (-PI/2)
+        const sign = cosT >= 0 ? 1 : -1;
+        for (let i = 1; i <= 32; i++) {
+          const a = Math.PI / 2 - (i / 32) * Math.PI;
+          ctx.lineTo(sign * rx * Math.cos(a), r * Math.sin(a));
+        }
+      } else {
+        // Waning: left outer limb counter-clockwise from top (-PI/2) to bottom (+PI/2)
+        ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, true);
+        const sign = cosT < 0 ? 1 : -1;
+        for (let i = 1; i <= 32; i++) {
+          const a = Math.PI / 2 - (i / 32) * Math.PI;
+          ctx.lineTo(sign * rx * Math.cos(a), r * Math.sin(a));
+        }
+      }
+      ctx.closePath();
+    }
+    ctx.clip();
+
+    // Sunlit highland regolith gradient
+    const regolith = ctx.createRadialGradient(-r * 0.1, -r * 0.12, r * 0.05, 0, 0, r * 1.15);
+    regolith.addColorStop(0, '#fdfcf7');
+    regolith.addColorStop(0.55, '#e8e6dd');
+    regolith.addColorStop(1, '#b5b8bf');
+    ctx.fillStyle = regolith;
+    ctx.fillRect(-r, -r, r * 2, r * 2);
+
+    // Mapped nearside lunar maria (basalt plains)
+    const maria: Array<[number, number, number, number, number, string]> = [
+      [-0.27, -0.29, 0.31, 0.27, -0.2, 'rgba(130, 137, 150, 0.55)'], // Imbrium
+      [-0.49, 0.07, 0.27, 0.4, -0.24, 'rgba(136, 143, 156, 0.5)'], // Procellarum
+      [0.17, -0.29, 0.22, 0.21, 0, 'rgba(126, 134, 148, 0.58)'], // Serenitatis
+      [0.37, -0.02, 0.25, 0.2, 0.3, 'rgba(116, 124, 138, 0.62)'], // Tranquillitatis
+      [0.68, -0.17, 0.11, 0.15, 0.18, 'rgba(110, 118, 132, 0.68)'], // Crisium
+      [0.54, 0.18, 0.16, 0.2, 0.16, 'rgba(128, 135, 148, 0.52)'], // Fecunditatis
+      [-0.2, 0.29, 0.22, 0.15, 0.14, 'rgba(142, 148, 160, 0.48)'], // Nubium
+    ];
+    for (const [mx, my, mrx, mry, rot, color] of maria) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(mx * r, my * r, mrx * r, mry * r, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tycho bright southern crater accent
+    if (r >= 18) {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.55)';
+      ctx.beginPath();
+      ctx.arc(-0.12 * r, 0.61 * r, 0.06 * r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  // Spherical 3D limb darkening vignette
+  const limb = ctx.createRadialGradient(0, 0, r * 0.62, 0, 0, r);
+  limb.addColorStop(0, 'rgba(15, 23, 42, 0)');
+  limb.addColorStop(1, 'rgba(2, 6, 23, 0.38)');
+  ctx.fillStyle = limb;
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+
+  ctx.restore();
+
+  // Crisp subtle lunar rim
+  ctx.strokeStyle =
+    illumination < 0.08 ? 'rgba(148, 163, 184, 0.42)' : 'rgba(226, 232, 240, 0.22)';
+  ctx.lineWidth = Math.max(1, r * 0.045);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawWeatherVector(
   ctx: CanvasRenderingContext2D,
   icon: WeatherIconKey,
   cx: number,
   cy: number,
   scale = 1,
+  moonPhase?: number,
+  southernHemisphere = false,
 ): void {
   ctx.save();
   if (icon === 'clear-day' || icon === 'partly-cloudy-day') {
@@ -231,15 +363,11 @@ function drawWeatherVector(
       drawCloudShape(ctx, cx - 4 * scale, cy + 12 * scale, scale * 0.92, '#e2e8f0');
     }
   } else if (icon === 'clear-night' || icon === 'partly-cloudy-night') {
+    const phase = moonPhase ?? getMoonPhase().phase;
     const mx = icon === 'partly-cloudy-night' ? cx + 14 * scale : cx;
-    const my = icon === 'partly-cloudy-night' ? cy - 16 * scale : cy;
-    const mr = (icon === 'partly-cloudy-night' ? 19 : 26) * scale;
-    ctx.fillStyle = '#c7d2fe';
-    ctx.beginPath();
-    ctx.arc(mx, my, mr, 0.25 * Math.PI, 1.85 * Math.PI);
-    ctx.arc(mx + mr * 0.42, my - mr * 0.22, mr * 0.82, 1.75 * Math.PI, 0.35 * Math.PI, true);
-    ctx.closePath();
-    ctx.fill();
+    const my = icon === 'partly-cloudy-night' ? cy - 15 * scale : cy;
+    const mr = (icon === 'partly-cloudy-night' ? 21 : 30) * scale;
+    drawRealisticMoonOnCanvas(ctx, mx, my, mr, phase, southernHemisphere);
     if (icon === 'partly-cloudy-night') {
       drawCloudShape(ctx, cx - 6 * scale, cy + 12 * scale, scale * 0.9, '#cbd5e1');
     }
@@ -484,7 +612,9 @@ export async function renderForecastShareCard(
   }
 
   // Hero icon on right
-  drawWeatherVector(ctx, current.icon, W - padX - 88, heroTop + 78, 1.55);
+  const liveMoonPhase = getMoonPhase(new Date(forecast.fetchedAt)).phase;
+  const isSouth = location.lat < 0;
+  drawWeatherVector(ctx, current.icon, W - padX - 88, heroTop + 78, 1.55, liveMoonPhase, isSouth);
 
   // Dark Sky summary headline
   const headlineY = heroTop + 194;
@@ -580,7 +710,15 @@ export async function renderForecastShareCard(
       ctx.font = `600 21px ${FONT_STACK}`;
       ctx.fillText(formatHourLabel(h.time, i), cx, panelY + 80);
 
-      drawWeatherVector(ctx, h.icon, cx, panelY + 126, 0.45);
+      drawWeatherVector(
+        ctx,
+        h.icon,
+        cx,
+        panelY + 126,
+        0.45,
+        getMoonPhaseForLocalIso(h.time).phase,
+        isSouth,
+      );
 
       ctx.fillStyle = '#ffffff';
       ctx.font = `700 28px ${FONT_STACK}`;
@@ -920,7 +1058,9 @@ export async function renderHourlyShareCard(
   ctx.font = `600 23px ${FONT_STACK}`;
   ctx.fillText(deltaText, infoX, heroTop + 132);
 
-  drawWeatherVector(ctx, hour.icon, W - padX - 88, heroTop + 74, 1.5);
+  const hourMoonPhase = getMoonPhaseForLocalIso(hour.time).phase;
+  const isSouth = location.lat < 0;
+  drawWeatherVector(ctx, hour.icon, W - padX - 88, heroTop + 74, 1.5, hourMoonPhase, isSouth);
 
   // 2x4 detailed metrics grid (mirrors Hour Detail sheet!)
   const gridY = 456;
@@ -1004,7 +1144,15 @@ export async function renderHourlyShareCard(
     ctx.font = `700 19px ${FONT_STACK}`;
     ctx.fillText(formatHourLabel(h.time, 1), cx, stripY + 40);
 
-    drawWeatherVector(ctx, h.icon, cx, stripY + 76, 0.36);
+    drawWeatherVector(
+      ctx,
+      h.icon,
+      cx,
+      stripY + 76,
+      0.36,
+      getMoonPhaseForLocalIso(h.time).phase,
+      isSouth,
+    );
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 24px ${FONT_STACK}`;
@@ -1140,7 +1288,9 @@ export async function renderDailyShareCard(
     heroTop + 164,
   );
 
-  drawWeatherVector(ctx, day.icon, W - padX - 88, heroTop + 76, 1.55);
+  const dayMoonPhase = getMoonPhaseForLocalIso(day.date).phase;
+  const isSouth = location.lat < 0;
+  drawWeatherVector(ctx, day.icon, W - padX - 88, heroTop + 76, 1.55, dayMoonPhase, isSouth);
 
   // Day narrative summary
   const sumY = heroTop + 216;
@@ -1184,7 +1334,7 @@ export async function renderDailyShareCard(
       ctx.font = `600 20px ${FONT_STACK}`;
       ctx.fillText(formatHourLabel(h.time, 1), cx, panelY + 76);
 
-      drawWeatherVector(ctx, h.icon, cx, panelY + 120, 0.42);
+      drawWeatherVector(ctx, h.icon, cx, panelY + 120, 0.42, dayMoonPhase, isSouth);
 
       ctx.fillStyle = '#ffffff';
       ctx.font = `700 26px ${FONT_STACK}`;
@@ -1383,7 +1533,15 @@ export async function renderWeeklyShareCard(
     ctx.fillText(formatMonthDay(day.date), padX + 32, midY + 16);
 
     // Weather vector icon
-    drawWeatherVector(ctx, day.icon, padX + 196, midY, 0.44);
+    drawWeatherVector(
+      ctx,
+      day.icon,
+      padX + 196,
+      midY,
+      0.44,
+      getMoonPhaseForLocalIso(day.date).phase,
+      location.lat < 0,
+    );
 
     // Precip probability
     if (day.precipProb >= 15) {

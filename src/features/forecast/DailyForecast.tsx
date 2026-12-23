@@ -1,5 +1,7 @@
 import { ChevronRight, Droplets, Share2, Sunrise, Sunset, Sun, Wind } from 'lucide-react';
+import { getMoonPhaseForLocalIso } from '../../../shared/moon';
 import type { DailyPoint, HourlyPoint, UnitSystem } from '../../../shared/types';
+import { MoonPhaseGraphic } from '../../components/MoonPhaseGraphic';
 import { WeatherIcon } from '../../components/WeatherIcon';
 import {
   formatClockTime,
@@ -14,6 +16,7 @@ import {
 interface DailyForecastProps {
   daily: DailyPoint[];
   units: UnitSystem;
+  latitude?: number;
   highlightedDayDate?: string | null;
   onShareDay?: (day: DailyPoint, dayIndex: number) => void;
   onSelectHour?: (hours: HourlyPoint[], index: number) => void;
@@ -26,6 +29,7 @@ interface DailyForecastProps {
 export function DailyForecast({
   daily,
   units,
+  latitude,
   highlightedDayDate = null,
   onShareDay,
   onSelectHour,
@@ -54,6 +58,7 @@ export function DailyForecast({
           const lowColor = tempToColor(day.tempLowF);
           const highColor = tempToColor(day.tempHighF);
           const midColor = tempToColor((day.tempLowF + day.tempHighF) / 2);
+          const dayMoon = getMoonPhaseForLocalIso(day.date);
 
           const isHighlighted = highlightedDayDate === day.date;
 
@@ -185,6 +190,20 @@ export function DailyForecast({
                       {formatClockTime(day.sunset)}
                     </span>
                   )}
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1"
+                    style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+                  >
+                    <MoonPhaseGraphic
+                      phase={dayMoon.phase}
+                      size={14}
+                      southernHemisphere={latitude !== undefined && latitude < 0}
+                      showGlow={false}
+                    />
+                    <span>
+                      {dayMoon.phaseName} ({dayMoon.illuminationPct}%)
+                    </span>
+                  </span>
                 </div>
 
                 {day.hourly.length > 0 && (
@@ -208,7 +227,17 @@ export function DailyForecast({
                             >
                               {formatHourLabel(h.time, 1)}
                             </span>
-                            <WeatherIcon icon={h.icon} size={15} className="my-1" />
+                            <WeatherIcon
+                              icon={h.icon}
+                              size={15}
+                              moonPhase={
+                                h.icon === 'clear-night' || h.icon === 'partly-cloudy-night'
+                                  ? dayMoon.phase
+                                  : undefined
+                              }
+                              latitude={latitude}
+                              className="my-1"
+                            />
                             <span className="text-xs font-semibold tabular-nums">
                               {formatTemp(h.tempF, units)}
                             </span>
