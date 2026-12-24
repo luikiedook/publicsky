@@ -1052,7 +1052,13 @@ export function App() {
                   onShareForecast={() => void handleShareForecast('now')}
                 />
 
-                <NextHourPrecip nextHour={forecast.nextHour} units={units} />
+                <NextHourPrecip
+                  nextHour={forecast.nextHour}
+                  units={units}
+                  timezone={forecast.location.timezone}
+                  fetchedAt={forecast.fetchedAt}
+                  onOpenRadar={() => setActiveTab('radar')}
+                />
 
                 <LazyRadarPreview
                   forecast={forecast}
