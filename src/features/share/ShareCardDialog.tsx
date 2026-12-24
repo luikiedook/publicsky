@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, Link2, Loader2, Share2 } from 'lucide-react';
+import { Check, Image as ImageIcon, Link2, Loader2, Share2 } from 'lucide-react';
 import { ModalDialog } from '../../components/ModalDialog';
 import type { ShareCardArtifact } from './shareCardRenderer';
 
@@ -26,22 +26,19 @@ export function ShareCardDialog({
   forecastShareMode = null,
   onChangeForecastShareMode,
 }: ShareCardDialogProps) {
-  const [copiedImage, setCopiedImage] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [shareNote, setShareNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
-      setCopiedImage(false);
       setCopiedLink(false);
-      setShareNote(null);
     }
   }, [open]);
 
-  const canUseWebShareFiles = (() => {
-    if (!artifact || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-      return false;
-    }
+  const canShareLink =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const canShareImageFile = (() => {
+    if (!artifact || !canShareLink) return false;
     try {
       const file = new File([artifact.blob], artifact.filename, { type: 'image/png' });
       return typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
@@ -49,52 +46,6 @@ export function ShareCardDialog({
       return false;
     }
   })();
-
-  const canCopyImage =
-    typeof navigator !== 'undefined' &&
-    typeof navigator.clipboard?.write === 'function' &&
-    typeof ClipboardItem !== 'undefined';
-
-  const handleNativeShare = async () => {
-    if (!artifact) return;
-    setShareNote(null);
-    try {
-      const file = new File([artifact.blob], artifact.filename, { type: 'image/png' });
-      await navigator.share({
-        files: [file],
-        title: artifact.title,
-        text: artifact.text,
-        url: shareUrl,
-      });
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      // Fallback: download PNG if native share sheet rejects
-      handleDownload();
-    }
-  };
-
-  const handleDownload = () => {
-    if (!artifact) return;
-    const a = document.createElement('a');
-    a.href = artifact.previewUrl;
-    a.download = artifact.filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setShareNote('Image saved! Ready to text or post.');
-  };
-
-  const handleCopyImage = async () => {
-    if (!artifact || !canCopyImage) return;
-    setShareNote(null);
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': artifact.blob })]);
-      setCopiedImage(true);
-      window.setTimeout(() => setCopiedImage(false), 2200);
-    } catch {
-      setShareNote('Image copy is restricted in this browser — use Download PNG instead.');
-    }
-  };
 
   const handleCopyLink = async () => {
     try {
@@ -106,12 +57,44 @@ export function ShareCardDialog({
     }
   };
 
+  const handleShareLink = async () => {
+    if (!canShareLink) {
+      await handleCopyLink();
+      return;
+    }
+    try {
+      await navigator.share({
+        title: artifact?.title ?? dialogTitle,
+        text: artifact?.text ?? 'Check out this forecast on PublicSky',
+        url: shareUrl,
+      });
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      await handleCopyLink();
+    }
+  };
+
+  const handleShareImage = async () => {
+    if (!artifact || !canShareImageFile) return;
+    try {
+      const file = new File([artifact.blob], artifact.filename, { type: 'image/png' });
+      await navigator.share({
+        files: [file],
+        title: artifact.title,
+        text: artifact.text,
+        url: shareUrl,
+      });
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+  };
+
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
       title={dialogTitle}
-      subtitle="Clean, ad-free image ready to text or post"
+      subtitle="Share an interactive forecast link or card"
     >
       <div className="space-y-4">
         {forecastShareMode !== null && onChangeForecastShareMode && (
@@ -158,7 +141,7 @@ export function ShareCardDialog({
             }}
           >
             <Loader2 size={22} className="animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-            <span>Rendering high-res weather card…</span>
+            <span>Rendering weather card…</span>
           </div>
         ) : error ? (
           <div
@@ -183,98 +166,83 @@ export function ShareCardDialog({
               />
             </div>
 
-            {shareNote && (
-              <p className="text-center text-xs text-emerald-400" role="status">
-                {shareNote}
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {canUseWebShareFiles ? (
-                <button
-                  type="button"
-                  onClick={() => void handleNativeShare()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-950 transition-opacity hover:opacity-90 sm:col-span-2"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <Share2 size={16} aria-hidden="true" />
-                  <span>Share Image</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-950 transition-opacity hover:opacity-90 sm:col-span-2"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <Download size={16} aria-hidden="true" />
-                  <span>Download PNG</span>
-                </button>
-              )}
-
-              {canUseWebShareFiles && (
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    border: '1px solid var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Download size={14} aria-hidden="true" />
-                  <span>Save PNG</span>
-                </button>
-              )}
-
-              {canCopyImage && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyImage()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    border: '1px solid var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {copiedImage ? (
-                    <>
-                      <Check size={14} className="text-emerald-400" aria-hidden="true" />
-                      <span>Image Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} aria-hidden="true" />
-                      <span>Copy Image</span>
-                    </>
-                  )}
-                </button>
-              )}
-
+            <div className="space-y-2">
+              {/* Standout primary CTA: Share Link (native sheet on mobile, Copy Link on desktop) */}
               <button
                 type="button"
-                onClick={() => void handleCopyLink()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
-                style={{
-                  backgroundColor: 'var(--bg-surface-subtle)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                onClick={() => void handleShareLink()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-slate-950 shadow-sm transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)' }}
               >
-                {copiedLink ? (
+                {canShareLink ? (
                   <>
-                    <Check size={14} className="text-emerald-400" aria-hidden="true" />
+                    <Share2 size={16} aria-hidden="true" />
+                    <span>Share Link</span>
+                  </>
+                ) : copiedLink ? (
+                  <>
+                    <Check size={16} aria-hidden="true" />
                     <span>Link Copied</span>
                   </>
                 ) : (
                   <>
-                    <Link2 size={14} aria-hidden="true" />
-                    <span>Copy Link</span>
+                    <Link2 size={16} aria-hidden="true" />
+                    <span>Copy Share Link</span>
                   </>
                 )}
               </button>
+
+              {/* Secondary actions: Copy Link (when primary uses native share) + subtle Share Image */}
+              {(canShareLink || canShareImageFile) && (
+                <div
+                  className={
+                    canShareLink && canShareImageFile
+                      ? 'grid grid-cols-2 gap-2'
+                      : 'grid grid-cols-1 gap-2'
+                  }
+                >
+                  {canShareLink && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-opacity hover:opacity-85"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check size={14} className="text-emerald-400" aria-hidden="true" />
+                          <span>Link Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 size={14} aria-hidden="true" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {canShareImageFile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleShareImage()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition-opacity hover:opacity-85"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <ImageIcon size={14} aria-hidden="true" />
+                      <span>Share Image</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </>
         ) : null}
