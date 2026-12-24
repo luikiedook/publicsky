@@ -35,6 +35,7 @@ import { LazyRadarPreview } from './features/forecast/LazyRadarPreview';
 import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
 import { MoonCard } from './features/forecast/MoonCard';
 import { NextHourPrecip } from './features/forecast/NextHourPrecip';
+import { getSkyBackdrop, getSkyTimePhase } from './features/forecast/skyTheme';
 import { LocationDialog } from './features/locations/LocationDialog';
 import { InstallPromptBanner } from './features/onboarding/InstallPromptBanner';
 import { WelcomeScreen } from './features/onboarding/WelcomeScreen';
@@ -174,6 +175,18 @@ export function App() {
 
   const installPrompt = useInstallPrompt(!showWelcome);
   const resolvedDark = theme === 'dark' || (theme === 'system' && systemDark);
+  const pageSkyGlow = forecast
+    ? getSkyBackdrop(
+        forecast.current.icon,
+        getSkyTimePhase(
+          forecast.current.time,
+          forecast.daily[0]?.sunrise,
+          forecast.daily[0]?.sunset,
+          forecast.current.isDay,
+        ),
+        resolvedDark,
+      ).pageGlow
+    : undefined;
 
   // Track OS color scheme changes & cross-tab storage sync (Modern Web Guidance)
   useEffect(() => {
@@ -777,7 +790,10 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div
+      className="min-h-dvh flex flex-col"
+      style={pageSkyGlow ? { backgroundImage: pageSkyGlow, backgroundRepeat: 'no-repeat' } : undefined}
+    >
       {/* Top sticky header */}
       <header
         className="top-nav-safe sticky top-0 z-30 backdrop-blur-md"
@@ -1031,6 +1047,7 @@ export function App() {
                 <HeroCurrent
                   forecast={forecast}
                   units={units}
+                  resolvedDark={resolvedDark}
                   onOpenModelCompare={() => setModelDialogOpen(true)}
                   onShareForecast={() => void handleShareForecast('now')}
                 />
@@ -1046,6 +1063,7 @@ export function App() {
 
                 <HourlyTimeline
                   hourly={forecast.hourly}
+                  daily={forecast.daily}
                   units={units}
                   latitude={forecast.location.lat}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
