@@ -17,5 +17,10 @@ Always stop and question the user if a request would:
 ## Ongoing Engineering & UX Guardrails
 - **Clutter budget:** Keep every screen scannable in 2 seconds. Favor removing unnecessary chrome over adding more controls.
 - **Typography & accessibility:** Never introduce fixed-pixel Tailwind text sizes (`text-[...px]`); use scaled tokens (`--text-3xs` through `--text-6xl` / `--font-scale`) and maintain high contrast in both Light and Dark themes.
-- **Platform polish:** Keep both iOS Safari / Home Screen PWA and Android Chrome working smoothly (safe-area insets, no hover-only critical controls, clean native dialogs).
+- **iPhone & iOS Safari / PWA friendliness (mandatory on every change):**
+  - Respect safe-area insets (`env(safe-area-inset-top)`, `env(safe-area-inset-bottom)`) for the notch, Dynamic Island, and Home Indicator, and use `dvh` units instead of `vh` so Safari's collapsing address bar never clips controls.
+  - Keep all text inputs at `>= 16px` (`max(16px, var(--text-sm))`) so iOS Safari never auto-zooms on focus.
+  - Design for touch first: comfortable tap targets (`>= 36–44px`), no hover-only critical controls, smooth momentum scrolling without accidental horizontal page overflow (`overflow-x: clip`), and clean WebKit `<dialog>` / `<details>` behavior.
+  - Account for iOS WebKit PWA specifics: keep Apple touch icons & standalone meta tags intact; remember Web Push on iPhone requires iOS 16.4+ installed via **Share → Add to Home Screen** (always surface clear iOS guidance when needed); keep iPhone-specific Location Services error guidance intact; and verify Web Share API (`navigator.share`) and Canvas/WebGL behavior fall back cleanly on Safari.
+- **Android & desktop parity:** Keep Android Chrome PWA installation, GPS tracking, and desktop keyboard navigation equally smooth.
 - **Verification:** Run `npm run typecheck`, `npm test`, and `npm run build` before committing or deploying changes.
