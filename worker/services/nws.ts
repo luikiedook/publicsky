@@ -213,6 +213,43 @@ function normalizeSeverity(val: string | undefined): WeatherAlert['severity'] {
   return 'Unknown';
 }
 
+export const FRESH_OBS_MAX_AGE_MS = 75 * 60 * 1000;
+export const FALLBACK_OBS_MAX_AGE_MS = 120 * 60 * 1000;
+const FUTURE_OBS_TOLERANCE_MS = 15 * 60 * 1000;
+
+/**
+ * Pick the best NWS ASOS/AWOS station observation from nearest-first candidates:
+ * 1. Prefer the nearest station with a valid temperature reported within the last 75 minutes.
+ * 2. If all nearby stations are slightly delayed (75..120 min), pick the freshest valid one.
+ * 3. Reject stale (>120 min) or null-temperature observations so we never freeze on outdated temps.
+ */
+export function selectBestStationObservation(
+  candidates: NwsStationObservation[],
+  nowMs = Date.now(),
+): NwsStationObservation | null {
+  let freshestFallback: { obs: NwsStationObservation; ageMs: number } | null = null;
+
+  for (const obs of candidates) {
+    if (obs.tempF === null || !Number.isFinite(obs.tempF)) continue;
+    const obsMs = Date.parse(obs.observedAt);
+    if (!Number.isFinite(obsMs)) continue;
+    const ageMs = nowMs - obsMs;
+    if (ageMs < -FUTURE_OBS_TOLERANCE_MS) continue;
+
+    if (ageMs <= FRESH_OBS_MAX_AGE_MS) {
+      return obs;
+    }
+
+    if (ageMs <= FALLBACK_OBS_MAX_AGE_MS) {
+      if (!freshestFallback || ageMs < freshestFallback.ageMs) {
+        freshestFallback = { obs, ageMs };
+      }
+    }
+  }
+
+  return freshestFallback?.obs ?? null;
+}
+
 export async function fetchNwsBundle(
   lat: number,
   lon: number,
@@ -288,13 +325,13 @@ export async function fetchNwsBundle(
     observationStationsUrl: props.observationStations ?? '',
   };
 
-  // Fetch hourly forecast, 7-day forecast, and nearest station obs in parallel
+  // Fetch hourly forecast, 7-day forecast, and 5 nearest station obs in parallel
   const [hourlyRes, dailyRes, stationsRes] = await Promise.all([
     fetchJsonWithTimeout<NwsForecastApiResponse>(point.forecastHourlyUrl, userAgent, 8500),
     fetchJsonWithTimeout<NwsForecastApiResponse>(point.forecastUrl, userAgent, 8500),
     point.observationStationsUrl
       ? fetchJsonWithTimeout<NwsStationsApiResponse>(
-          `${point.observationStationsUrl}?limit=3`,
+          `${point.observationStationsUrl}?limit=5`,
           userAgent,
           7500,
         )
@@ -302,7 +339,7 @@ export async function fetchNwsBundle(
   ]);
 
   let observation: NwsStationObservation | null = null;
-  const candidateStations = (stationsRes?.features ?? []).slice(0, 3);
+  const candidateStations = (stationsRes?.features ?? []).slice(0, 5);
   if (candidateStations.length > 0) {
     const obsResults = await Promise.all(
       candidateStations.map(async (st) => {
@@ -317,6 +354,7 @@ export async function fetchNwsBundle(
       }),
     );
 
+    const parsedCandidates: NwsStationObservation[] = [];
     for (const item of obsResults) {
       if (!item) continue;
       const op = item.obsRes.properties;
@@ -325,7 +363,7 @@ export async function fetchNwsBundle(
         const heatF = nwsQuantityToTempF(op.heatIndex);
         const chillF = nwsQuantityToTempF(op.windChill);
         const pressurePa = op.seaLevelPressure?.value ?? op.barometricPressure?.value ?? null;
-        observation = {
+        parsedCandidates.push({
           stationId: item.sid,
           stationName: item.st.properties?.name ?? item.sid,
           observedAt: op.timestamp ?? new Date().toISOString(),
@@ -341,14 +379,15 @@ export async function fetchNwsBundle(
           windDirDeg: op.windDirection?.value ?? null,
           visibilityMi:
             op.visibility?.value !== null && op.visibility?.value !== undefined
-              ? Number(metersToMiles(op.visibility.value).toFixed(1))
+              ? Math.min(10, Number(metersToMiles(op.visibility.value).toFixed(1)))
               : null,
           pressureMb: pressurePa !== null ? Math.round(pressurePa / 100) : null,
           condition: op.textDescription?.trim() || null,
-        };
-        break;
+        });
       }
     }
+
+    observation = selectBestStationObservation(parsedCandidates);
   }
 
   const hourly: NwsHourlyPeriod[] = (hourlyRes?.properties?.periods ?? []).map((p) => {

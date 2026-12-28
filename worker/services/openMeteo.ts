@@ -19,7 +19,8 @@ export interface OpenMeteoForecastPayload {
     wind_speed_10m: number;
     wind_gusts_10m: number;
     wind_direction_10m: number;
-    surface_pressure: number;
+    pressure_msl?: number;
+    surface_pressure?: number;
     is_day: number;
   };
   minutely_15?: {
@@ -46,6 +47,7 @@ export interface OpenMeteoForecastPayload {
     uv_index: Array<number | null>;
     cloud_cover: Array<number | null>;
     visibility?: Array<number | null>;
+    pressure_msl?: Array<number | null>;
     surface_pressure?: Array<number | null>;
     is_day: Array<number | null>;
   };
@@ -113,7 +115,7 @@ export async function fetchOpenMeteoForecast(
       'wind_speed_10m',
       'wind_gusts_10m',
       'wind_direction_10m',
-      'surface_pressure',
+      'pressure_msl',
       'is_day',
     ].join(','),
     minutely_15: [
@@ -138,7 +140,7 @@ export async function fetchOpenMeteoForecast(
       'uv_index',
       'cloud_cover',
       'visibility',
-      'surface_pressure',
+      'pressure_msl',
       'is_day',
     ].join(','),
     daily: [

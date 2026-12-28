@@ -445,11 +445,11 @@ export function blendForecast(params: {
     nwsHourlyMap.set(localHourKey(p.startTime), p);
   }
 
-  // Current conditions: prefer fresh (<90 min) NWS ASOS station obs when available
+  // Current conditions: prefer fresh NWS ASOS/AWOS station obs (selectBestStationObservation already enforces <=120m with <=75m preference)
   let useStation = false;
   if (nws.observation && nws.observation.tempF !== null) {
     const obsAgeMs = Date.now() - Date.parse(nws.observation.observedAt);
-    if (Number.isFinite(obsAgeMs) && obsAgeMs < 90 * 60 * 1000 && obsAgeMs > -15 * 60 * 1000) {
+    if (Number.isFinite(obsAgeMs) && obsAgeMs <= 120 * 60 * 1000 && obsAgeMs > -15 * 60 * 1000) {
       useStation = true;
     }
   }
@@ -461,10 +461,24 @@ export function blendForecast(params: {
   const currentTempF = useStation
     ? nws.observation!.tempF!
     : omCur?.temperature_2m ?? nwsCurrentHour?.tempF ?? 60;
-  const currentFeelsLikeF =
-    (useStation ? nws.observation!.feelsLikeF : null) ??
-    omCur?.apparent_temperature ??
-    currentTempF;
+  const stationWindMph =
+    (useStation ? nws.observation!.windSpeedMph : null) ?? omCur?.wind_speed_10m ?? 0;
+
+  let currentFeelsLikeF: number;
+  if (useStation) {
+    if (nws.observation!.feelsLikeF !== null) {
+      currentFeelsLikeF = nws.observation!.feelsLikeF;
+    } else if (currentTempF <= 50 && stationWindMph >= 3) {
+      // Official NWS Wind Chill formula so feels-like stays physically consistent with live station temp
+      const vPow = Math.pow(stationWindMph, 0.16);
+      currentFeelsLikeF =
+        35.74 + 0.6215 * currentTempF - 35.75 * vPow + 0.4275 * currentTempF * vPow;
+    } else {
+      currentFeelsLikeF = currentTempF;
+    }
+  } else {
+    currentFeelsLikeF = omCur?.apparent_temperature ?? currentTempF;
+  }
 
   let currentCondition =
     (useStation && nws.observation?.condition) ||
@@ -528,11 +542,13 @@ export function blendForecast(params: {
     visibilityMi:
       (useStation ? nws.observation!.visibilityMi : null) ??
       (openMeteo.hourly.visibility?.[currentHourIdx] != null
-        ? Number(metersToMiles(openMeteo.hourly.visibility[currentHourIdx]!).toFixed(1))
+        ? Math.min(10, Number(metersToMiles(openMeteo.hourly.visibility[currentHourIdx]!).toFixed(1)))
         : null),
     pressureMb:
       (useStation ? nws.observation!.pressureMb : null) ??
-      (omCur?.surface_pressure ? Math.round(omCur.surface_pressure) : null),
+      (omCur?.pressure_msl ?? omCur?.surface_pressure
+        ? Math.round((omCur?.pressure_msl ?? omCur?.surface_pressure)!)
+        : null),
     cloudCover: omCur?.cloud_cover !== undefined ? Math.round(omCur.cloud_cover) : null,
     condition: currentCondition,
     icon: currentIcon,
