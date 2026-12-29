@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
@@ -27,6 +27,7 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PushAlertsDialog } from './features/alerts/PushAlertsDialog';
 import { AlertBanner } from './features/forecast/AlertBanner';
+import { ConditionsDetailDialog } from './features/forecast/ConditionsDetailDialog';
 import { DailyForecast } from './features/forecast/DailyForecast';
 import { HeroCurrent } from './features/forecast/HeroCurrent';
 import { HourDetailDialog } from './features/forecast/HourDetailDialog';
@@ -34,8 +35,16 @@ import { HourlyTimeline } from './features/forecast/HourlyTimeline';
 import { LazyRadarPreview } from './features/forecast/LazyRadarPreview';
 import { ModelCompareDialog } from './features/forecast/ModelCompareDialog';
 import { MoonCard } from './features/forecast/MoonCard';
+import {
+  applyPreferredStation,
+  NearbyStationsDialog,
+} from './features/forecast/NearbyStationsDialog';
 import { NextHourPrecip } from './features/forecast/NextHourPrecip';
-import { getSkyBackdrop, getSkyTimePhase } from './features/forecast/skyTheme';
+import {
+  getSkyBackdrop,
+  getSkyTimePhase,
+  type ConditionMetricId,
+} from './features/forecast/skyTheme';
 import { LocationDialog } from './features/locations/LocationDialog';
 import { InstallPromptBanner } from './features/onboarding/InstallPromptBanner';
 import { WelcomeScreen } from './features/onboarding/WelcomeScreen';
@@ -81,6 +90,7 @@ import {
   hasChosenLocation,
   loadActiveLocation,
   loadLastForecast,
+  loadPreferredStationId,
   loadPushEnabled,
   loadPushPreferences,
   loadSavedLocations,
@@ -90,6 +100,7 @@ import {
   markLocationChosen,
   saveActiveLocation,
   saveLastForecast,
+  savePreferredStationId,
   savePushEnabled,
   savePushPreferences,
   saveRadarMode,
@@ -148,6 +159,12 @@ export function App() {
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
+  const [conditionsDialogMetric, setConditionsDialogMetric] =
+    useState<ConditionMetricId | null>(null);
+  const [stationsDialogOpen, setStationsDialogOpen] = useState(false);
+  const [preferredStationId, setPreferredStationId] = useState<string | null>(() =>
+    loadPreferredStationId(),
+  );
   const [pushDialogOpen, setPushDialogOpen] = useState(false);
   const [pushEnabled, setPushEnabled] = useState<boolean>(() => loadPushEnabled());
   const [pushPrefs, setPushPrefs] = useState<PushAlertPreferences>(() => loadPushPreferences());
@@ -173,16 +190,25 @@ export function App() {
     () => !parseLocationFromUrl() && !hasChosenLocation(),
   );
 
+  const effectiveForecast = useMemo(
+    () => (forecast ? applyPreferredStation(forecast, preferredStationId) : null),
+    [forecast, preferredStationId],
+  );
+  const isStationPinned = Boolean(
+    preferredStationId &&
+      forecast?.nearbyStations?.some((s) => s.stationId === preferredStationId),
+  );
+
   const installPrompt = useInstallPrompt(!showWelcome);
   const resolvedDark = theme === 'dark' || (theme === 'system' && systemDark);
-  const pageSkyGlow = forecast
+  const pageSkyGlow = effectiveForecast
     ? getSkyBackdrop(
-        forecast.current.icon,
+        effectiveForecast.current.icon,
         getSkyTimePhase(
-          forecast.current.time,
-          forecast.daily[0]?.sunrise,
-          forecast.daily[0]?.sunset,
-          forecast.current.isDay,
+          effectiveForecast.current.time,
+          effectiveForecast.daily[0]?.sunrise,
+          effectiveForecast.daily[0]?.sunset,
+          effectiveForecast.current.isDay,
         ),
         resolvedDark,
       ).pageGlow
@@ -667,8 +693,13 @@ export function App() {
     savePushPreferences(prefs);
   }, []);
 
+  const handleSelectPreferredStation = useCallback((stationId: string | null) => {
+    setPreferredStationId(stationId);
+    savePreferredStationId(stationId);
+  }, []);
+
   const handleShareForecast = async (mode: 'now' | 'weekly' = 'now') => {
-    if (!forecast) return;
+    if (!effectiveForecast) return;
     setShareDialogTitle('Share Forecast Card');
     setShareForecastMode(mode);
     setShareTarget(mode === 'weekly' ? { view: 'weekly' } : null);
@@ -679,8 +710,8 @@ export function App() {
     try {
       const artifact =
         mode === 'weekly'
-          ? await renderWeeklyShareCard(forecast, units)
-          : await renderForecastShareCard(forecast, units);
+          ? await renderWeeklyShareCard(effectiveForecast, units)
+          : await renderForecastShareCard(effectiveForecast, units);
       setShareArtifact(artifact);
     } catch (err: unknown) {
       setShareError(err instanceof Error ? err.message : 'Unable to generate forecast image.');
@@ -690,7 +721,7 @@ export function App() {
   };
 
   const handleShareHour = async (hour: HourlyPoint, surroundingHours: HourlyPoint[]) => {
-    if (!forecast) return;
+    if (!effectiveForecast) return;
     setHourDetail(null);
     setShareDialogTitle(`Share ${formatHourWithWeekday(hour.time)}`);
     setShareForecastMode(null);
@@ -700,7 +731,12 @@ export function App() {
     setShareError(null);
     setShareArtifact(null);
     try {
-      const artifact = await renderHourlyShareCard(forecast, hour, units, surroundingHours);
+      const artifact = await renderHourlyShareCard(
+        effectiveForecast,
+        hour,
+        units,
+        surroundingHours,
+      );
       setShareArtifact(artifact);
     } catch (err: unknown) {
       setShareError(err instanceof Error ? err.message : 'Unable to generate hourly card.');
@@ -710,7 +746,7 @@ export function App() {
   };
 
   const handleShareDay = async (day: DailyPoint, dayIndex: number) => {
-    if (!forecast) return;
+    if (!effectiveForecast) return;
     setShareDialogTitle(`Share ${formatDayName(day.date, dayIndex)} Forecast`);
     setShareForecastMode(null);
     setShareTarget({ day: day.date });
@@ -719,7 +755,7 @@ export function App() {
     setShareError(null);
     setShareArtifact(null);
     try {
-      const artifact = await renderDailyShareCard(forecast, day, dayIndex, units);
+      const artifact = await renderDailyShareCard(effectiveForecast, day, dayIndex, units);
       setShareArtifact(artifact);
     } catch (err: unknown) {
       setShareError(err instanceof Error ? err.message : 'Unable to generate daily card.');
@@ -743,9 +779,9 @@ export function App() {
       setShareArtifact(artifact);
     } catch {
       // Fallback gracefully to the Forecast card if a third-party map tile blocks canvas export
-      if (forecast) {
+      if (effectiveForecast) {
         try {
-          const fallback = await renderForecastShareCard(forecast, units);
+          const fallback = await renderForecastShareCard(effectiveForecast, units);
           setShareArtifact(fallback);
         } catch (err: unknown) {
           setShareError(err instanceof Error ? err.message : 'Unable to export radar snapshot.');
@@ -1008,7 +1044,7 @@ export function App() {
               </button>
             </div>
           </div>
-        ) : forecast ? (
+        ) : effectiveForecast && forecast ? (
           <>
             {activeTab === 'forecast' && (
               <div className="space-y-4">
@@ -1042,49 +1078,53 @@ export function App() {
                   </div>
                 )}
 
-                <AlertBanner alerts={forecast.alerts} />
+                <AlertBanner alerts={effectiveForecast.alerts} />
 
                 <HeroCurrent
-                  forecast={forecast}
+                  forecast={effectiveForecast}
                   units={units}
                   resolvedDark={resolvedDark}
+                  isStationPinned={isStationPinned}
                   onOpenModelCompare={() => setModelDialogOpen(true)}
                   onShareForecast={() => void handleShareForecast('now')}
+                  onOpenConditionDetail={(metric) => setConditionsDialogMetric(metric)}
+                  onOpenNearbyStations={() => setStationsDialogOpen(true)}
                 />
 
                 <NextHourPrecip
-                  nextHour={forecast.nextHour}
+                  nextHour={effectiveForecast.nextHour}
                   units={units}
-                  timezone={forecast.location.timezone}
-                  fetchedAt={forecast.fetchedAt}
+                  timezone={effectiveForecast.location.timezone}
+                  fetchedAt={effectiveForecast.fetchedAt}
                   onOpenRadar={() => setActiveTab('radar')}
                 />
 
                 <LazyRadarPreview
-                  forecast={forecast}
+                  forecast={effectiveForecast}
                   resolvedDark={resolvedDark}
                   resetKey={`${activeLocation.id}-${resolvedDark}`}
                   onOpenFullRadar={() => setActiveTab('radar')}
                 />
 
                 <HourlyTimeline
-                  hourly={forecast.hourly}
-                  daily={forecast.daily}
+                  hourly={effectiveForecast.hourly}
+                  daily={effectiveForecast.daily}
                   units={units}
-                  latitude={forecast.location.lat}
+                  latitude={effectiveForecast.location.lat}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
                 />
 
                 <DailyForecast
-                  daily={forecast.daily}
+                  daily={effectiveForecast.daily}
+                  currentTempF={effectiveForecast.current.tempF}
                   units={units}
-                  latitude={forecast.location.lat}
+                  latitude={effectiveForecast.location.lat}
                   highlightedDayDate={highlightedDayDate}
                   onShareDay={(day, idx) => void handleShareDay(day, idx)}
                   onSelectHour={(hours, index) => setHourDetail({ hours, index })}
                 />
 
-                <MoonCard forecast={forecast} units={units} />
+                <MoonCard forecast={effectiveForecast} units={units} />
 
                 {/* Clean attribution & subtle voluntary support footer */}
                 <footer
@@ -1154,7 +1194,7 @@ export function App() {
                   }
                 >
                   <RadarView
-                    forecast={forecast}
+                    forecast={effectiveForecast}
                     units={units}
                     resolvedDark={resolvedDark}
                     onShareRadar={(snap) => void handleShareRadar(snap)}
@@ -1167,7 +1207,7 @@ export function App() {
               <TimeMachineView
                 location={activeLocation}
                 locationLabel={locationDisplayName}
-                forecast={forecast}
+                forecast={effectiveForecast}
                 units={units}
               />
             )}
@@ -1255,21 +1295,43 @@ export function App() {
         onPushStateChange={handlePushStateChange}
       />
 
-      {forecast && (
-        <HourDetailDialog
-          open={hourDetail !== null}
-          onClose={() => setHourDetail(null)}
-          locationName={locationDisplayName}
-          latitude={forecast.location.lat}
-          currentTempF={forecast.current.tempF}
-          hours={hourDetail?.hours ?? []}
-          selectedIndex={hourDetail?.index ?? 0}
-          onSelectIndex={(nextIdx) =>
-            setHourDetail((prev) => (prev ? { ...prev, index: nextIdx } : null))
-          }
-          units={units}
-          onShareHour={(hour, surrounding) => void handleShareHour(hour, surrounding)}
-        />
+      {effectiveForecast && forecast && (
+        <>
+          <HourDetailDialog
+            open={hourDetail !== null}
+            onClose={() => setHourDetail(null)}
+            locationName={locationDisplayName}
+            latitude={effectiveForecast.location.lat}
+            currentTempF={effectiveForecast.current.tempF}
+            hours={hourDetail?.hours ?? []}
+            selectedIndex={hourDetail?.index ?? 0}
+            onSelectIndex={(nextIdx) =>
+              setHourDetail((prev) => (prev ? { ...prev, index: nextIdx } : null))
+            }
+            units={units}
+            onShareHour={(hour, surrounding) => void handleShareHour(hour, surrounding)}
+          />
+
+          <ConditionsDetailDialog
+            open={conditionsDialogMetric !== null}
+            onClose={() => setConditionsDialogMetric(null)}
+            forecast={effectiveForecast}
+            locationName={locationDisplayName}
+            units={units}
+            initialMetric={conditionsDialogMetric ?? 'wind'}
+          />
+
+          <NearbyStationsDialog
+            open={stationsDialogOpen}
+            onClose={() => setStationsDialogOpen(false)}
+            forecast={effectiveForecast}
+            autoStationId={forecast.current.stationId}
+            preferredStationId={preferredStationId}
+            onSelectPreferredStation={handleSelectPreferredStation}
+            locationName={locationDisplayName}
+            units={units}
+          />
+        </>
       )}
 
       <ShareCardDialog

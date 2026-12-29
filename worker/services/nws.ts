@@ -13,6 +13,8 @@ export interface NwsPointInfo {
 export interface NwsStationObservation {
   stationId: string;
   stationName: string;
+  lat?: number | null;
+  lon?: number | null;
   observedAt: string;
   tempF: number | null;
   feelsLikeF: number | null;
@@ -53,6 +55,7 @@ export interface NwsBundle {
   ok: boolean;
   point: NwsPointInfo | null;
   observation: NwsStationObservation | null;
+  nearbyObservations?: NwsStationObservation[];
   hourly: NwsHourlyPeriod[];
   dailyPeriods: NwsDailyPeriod[];
   alerts: WeatherAlert[];
@@ -163,6 +166,9 @@ interface NwsForecastApiResponse {
 interface NwsStationsApiResponse {
   features?: Array<{
     id?: string;
+    geometry?: {
+      coordinates?: [number, number];
+    };
     properties?: {
       stationIdentifier?: string;
       name?: string;
@@ -339,6 +345,7 @@ export async function fetchNwsBundle(
   ]);
 
   let observation: NwsStationObservation | null = null;
+  let nearbyObservations: NwsStationObservation[] = [];
   const candidateStations = (stationsRes?.features ?? []).slice(0, 5);
   if (candidateStations.length > 0) {
     const obsResults = await Promise.all(
@@ -363,9 +370,14 @@ export async function fetchNwsBundle(
         const heatF = nwsQuantityToTempF(op.heatIndex);
         const chillF = nwsQuantityToTempF(op.windChill);
         const pressurePa = op.seaLevelPressure?.value ?? op.barometricPressure?.value ?? null;
+        const coords = item.st.geometry?.coordinates;
+        const stLon = Array.isArray(coords) && Number.isFinite(coords[0]) ? coords[0] : null;
+        const stLat = Array.isArray(coords) && Number.isFinite(coords[1]) ? coords[1] : null;
         parsedCandidates.push({
           stationId: item.sid,
           stationName: item.st.properties?.name ?? item.sid,
+          lat: stLat,
+          lon: stLon,
           observedAt: op.timestamp ?? new Date().toISOString(),
           tempF,
           feelsLikeF: heatF ?? chillF ?? null,
@@ -388,6 +400,13 @@ export async function fetchNwsBundle(
     }
 
     observation = selectBestStationObservation(parsedCandidates);
+    const nowMs = Date.now();
+    nearbyObservations = parsedCandidates.filter((c) => {
+      const t = Date.parse(c.observedAt);
+      if (!Number.isFinite(t)) return false;
+      const ageMs = nowMs - t;
+      return ageMs >= -FUTURE_OBS_TOLERANCE_MS && ageMs <= FALLBACK_OBS_MAX_AGE_MS;
+    });
   }
 
   const hourly: NwsHourlyPeriod[] = (hourlyRes?.properties?.periods ?? []).map((p) => {
@@ -424,6 +443,7 @@ export async function fetchNwsBundle(
     ok: hourly.length > 0 || dailyPeriods.length > 0,
     point,
     observation,
+    nearbyObservations,
     hourly,
     dailyPeriods,
     alerts,

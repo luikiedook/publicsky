@@ -1,4 +1,5 @@
-import { getRadarConfigForRegion } from '../../shared/geo';
+import { getRadarConfigForRegion, haversineDistanceMiles } from '../../shared/geo';
+import { buildSkyStory } from '../../shared/skyStory';
 import {
   classifyPrecipRateMmHr,
   inToMm,
@@ -16,10 +17,12 @@ import type {
   HourlyPoint,
   ModelComparisonEntry,
   ModelConfidence,
+  NearbyStationObservation,
   NextHourForecast,
   NextHourPoint,
   PrecipIntensity,
   PrecipType,
+  PressureTrend,
   RadarGroundTruth,
   USRegion,
 } from '../../shared/types';
@@ -504,6 +507,40 @@ export function blendForecast(params: {
     openMeteo.hourly.time.findIndex((t) => localHourKey(t) >= nowHourKey),
   );
 
+  // Compute 3-hour sea-level barometric pressure tendency (past 3h when available, else upcoming 3h)
+  const hourlyPressureArr = openMeteo.hourly.pressure_msl ?? openMeteo.hourly.surface_pressure;
+  const resolvedPressureMb =
+    (useStation ? nws.observation!.pressureMb : null) ??
+    (omCur?.pressure_msl ?? omCur?.surface_pressure
+      ? Math.round((omCur?.pressure_msl ?? omCur?.surface_pressure)!)
+      : hourlyPressureArr?.[currentHourIdx] != null
+        ? Math.round(hourlyPressureArr[currentHourIdx]!)
+        : null);
+
+  let pressureDeltaMb3h: number | null = null;
+  let pressureTrend: PressureTrend | null = null;
+  if (hourlyPressureArr && hourlyPressureArr.length > currentHourIdx) {
+    const pNow = hourlyPressureArr[currentHourIdx];
+    const pPrev3 = currentHourIdx >= 3 ? hourlyPressureArr[currentHourIdx - 3] : null;
+    const pNext3 =
+      currentHourIdx + 3 < hourlyPressureArr.length
+        ? hourlyPressureArr[currentHourIdx + 3]
+        : null;
+    if (pNow != null && pPrev3 != null) {
+      pressureDeltaMb3h = Number((pNow - pPrev3).toFixed(1));
+    } else if (pNow != null && pNext3 != null) {
+      pressureDeltaMb3h = Number((pNext3 - pNow).toFixed(1));
+    }
+    if (pressureDeltaMb3h !== null) {
+      pressureTrend =
+        pressureDeltaMb3h >= 1.5
+          ? 'rising'
+          : pressureDeltaMb3h <= -1.5
+            ? 'falling'
+            : 'steady';
+    }
+  }
+
   const current: CurrentConditions = {
     time: currentTimeStr,
     tempF: Number(currentTempF.toFixed(1)),
@@ -544,11 +581,9 @@ export function blendForecast(params: {
       (openMeteo.hourly.visibility?.[currentHourIdx] != null
         ? Math.min(10, Number(metersToMiles(openMeteo.hourly.visibility[currentHourIdx]!).toFixed(1)))
         : null),
-    pressureMb:
-      (useStation ? nws.observation!.pressureMb : null) ??
-      (omCur?.pressure_msl ?? omCur?.surface_pressure
-        ? Math.round((omCur?.pressure_msl ?? omCur?.surface_pressure)!)
-        : null),
+    pressureMb: resolvedPressureMb,
+    pressureTrend,
+    pressureDeltaMb3h,
     cloudCover: omCur?.cloud_cover !== undefined ? Math.round(omCur.cloud_cover) : null,
     condition: currentCondition,
     icon: currentIcon,
@@ -608,6 +643,12 @@ export function blendForecast(params: {
       windDirDeg: nwsH?.windDirDeg ?? openMeteo.hourly.wind_direction_10m[i] ?? null,
       uvIndex: Number((openMeteo.hourly.uv_index[i] ?? 0).toFixed(1)),
       cloudCover: Math.round(openMeteo.hourly.cloud_cover[i] ?? 0),
+      visibilityMi:
+        openMeteo.hourly.visibility?.[i] != null
+          ? Math.min(10, Number(metersToMiles(openMeteo.hourly.visibility[i]!).toFixed(1)))
+          : null,
+      pressureMb:
+        hourlyPressureArr?.[i] != null ? Math.round(hourlyPressureArr[i]!) : null,
       condition: nwsH?.shortForecast ?? omWmo.condition,
       icon: nwsH?.icon ?? omWmo.icon,
       isDay,
@@ -678,10 +719,16 @@ export function blendForecast(params: {
       precipProb >= 20 ? ` ${precipProb}% chance of precipitation.` : ''
     } Winds up to ${Math.round(windMaxMph)} mph.`;
 
+    // Ensure Today's high/low envelope always encompasses the live observed temperature
+    const rawDayHigh = Math.max(high, low);
+    const rawDayLow = Math.min(high, low);
+    const finalHigh = i === 0 ? Math.max(rawDayHigh, current.tempF) : rawDayHigh;
+    const finalLow = i === 0 ? Math.min(rawDayLow, current.tempF) : rawDayLow;
+
     daily.push({
       date,
-      tempHighF: Number(Math.max(high, low).toFixed(1)),
-      tempLowF: Number(Math.min(high, low).toFixed(1)),
+      tempHighF: Number(finalHigh.toFixed(1)),
+      tempLowF: Number(finalLow.toFixed(1)),
       precipProb: Math.min(100, Math.max(0, precipProb)),
       precipIn,
       snowIn,
@@ -699,15 +746,56 @@ export function blendForecast(params: {
   const nextHour = buildNextHourForecast(openMeteo, radar, current.tempF);
   const confidence = buildModelConfidence(nws.hourly, multiModel, region, nowHourKey);
 
-  // Dark Sky-style crisp hero headline
-  let headline: string;
-  if (nextHour.hasPrecip) {
-    headline = nextHour.headline;
-  } else if (daily[0]) {
-    headline = `${daily[0].shortCondition} today, high near ${Math.round(daily[0].tempHighF)}°`;
-  } else {
-    headline = current.condition;
-  }
+  // Dark Sky-style time- & transition-aware "Story of the Sky" headline
+  const headline = buildSkyStory(
+    {
+      current,
+      nextHour,
+      hourly: hourly48,
+      daily,
+    },
+    'imperial',
+  );
+
+  // Build nearby live NWS station list with distance in miles from the user's actual coordinates
+  const rawStations =
+    nws.nearbyObservations && nws.nearbyObservations.length > 0
+      ? nws.nearbyObservations
+      : nws.observation && nws.observation.tempF !== null
+        ? [nws.observation]
+        : [];
+
+  const nearbyStations: NearbyStationObservation[] = rawStations
+    .filter((s): s is typeof s & { tempF: number } => s.tempF !== null && Number.isFinite(s.tempF))
+    .map((s) => {
+      const dist =
+        s.lat != null && s.lon != null
+          ? Number(haversineDistanceMiles(lat, lon, s.lat, s.lon).toFixed(1))
+          : null;
+      let feels = s.feelsLikeF;
+      const wMph = s.windSpeedMph ?? 0;
+      if (feels === null && s.tempF <= 50 && wMph >= 3) {
+        const vp = Math.pow(wMph, 0.16);
+        feels = 35.74 + 0.6215 * s.tempF - 35.75 * vp + 0.4275 * s.tempF * vp;
+      }
+      return {
+        stationId: s.stationId,
+        stationName: s.stationName,
+        distanceMi: dist,
+        observedAt: s.observedAt,
+        tempF: Number(s.tempF.toFixed(1)),
+        feelsLikeF: feels !== null ? Number(feels.toFixed(1)) : null,
+        dewPointF: s.dewPointF !== null ? Number(s.dewPointF.toFixed(1)) : null,
+        humidity: s.humidity,
+        windSpeedMph: s.windSpeedMph !== null ? Number(s.windSpeedMph.toFixed(1)) : null,
+        windGustMph: s.windGustMph !== null ? Number(s.windGustMph.toFixed(1)) : null,
+        windDirDeg: s.windDirDeg,
+        visibilityMi: s.visibilityMi,
+        pressureMb: s.pressureMb,
+        condition: s.condition,
+      };
+    })
+    .sort((a, b) => (a.distanceMi ?? 999) - (b.distanceMi ?? 999));
 
   const locationName =
     requestedName?.trim() ||
@@ -738,6 +826,7 @@ export function blendForecast(params: {
     daily,
     alerts: nws.alerts,
     confidence,
+    nearbyStations,
     radar: getRadarConfigForRegion(region),
   };
 }

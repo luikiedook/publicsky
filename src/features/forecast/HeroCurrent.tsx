@@ -1,29 +1,43 @@
-import { CheckCircle2, Layers, Share2 } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Layers, Radio, Share2 } from 'lucide-react';
 import { getMoonPhase } from '../../../shared/moon';
+import { buildSkyStory } from '../../../shared/skyStory';
 import type { ForecastResponse, UnitSystem } from '../../../shared/types';
 import { WeatherIcon } from '../../components/WeatherIcon';
 import { formatRelativeAge, formatTemp } from '../../lib/format';
 import { ConditionsGrid } from './ConditionsGrid';
-import { getSkyBackdrop, getSkyTimePhase, type SkyAmbientKind } from './skyTheme';
+import {
+  getSkyBackdrop,
+  getSkyTimePhase,
+  type ConditionMetricId,
+  type SkyAmbientKind,
+} from './skyTheme';
 
 interface HeroCurrentProps {
   forecast: ForecastResponse;
   units: UnitSystem;
   resolvedDark: boolean;
+  isStationPinned?: boolean;
   onOpenModelCompare: () => void;
   onShareForecast: () => void;
+  onOpenConditionDetail: (metric: ConditionMetricId) => void;
+  onOpenNearbyStations: () => void;
 }
 
 export function HeroCurrent({
   forecast,
   units,
   resolvedDark,
+  isStationPinned = false,
   onOpenModelCompare,
   onShareForecast,
+  onOpenConditionDetail,
+  onOpenNearbyStations,
 }: HeroCurrentProps) {
   const { current, daily, confidence, degradedNws, location } = forecast;
   const today = daily[0];
   const currentMoonPhase = getMoonPhase(new Date(forecast.fetchedAt)).phase;
+  const storyHeadline = buildSkyStory(forecast, units);
+  const nearbyCount = forecast.nearbyStations?.length ?? 0;
 
   const skyPhase = getSkyTimePhase(current.time, today?.sunrise, today?.sunset, current.isDay);
   const sky = getSkyBackdrop(current.icon, skyPhase, resolvedDark);
@@ -91,18 +105,46 @@ export function HeroCurrent({
                 </div>
               </div>
               {today && (
-                <p
-                  className="mt-2 text-xs font-medium tabular-nums"
+                <div
+                  className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tabular-nums"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  H {formatTemp(today.tempHighF, units)} · L {formatTemp(today.tempLowF, units)}
-                  {current.stationId && (
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {' '}
-                      · Station {current.stationId} ({formatRelativeAge(current.observedAt)})
-                    </span>
+                  <span>
+                    H {formatTemp(today.tempHighF, units)} · L {formatTemp(today.tempLowF, units)}
+                  </span>
+                  {(current.stationId || nearbyCount > 0) && (
+                    <button
+                      type="button"
+                      onClick={onOpenNearbyStations}
+                      aria-label={
+                        current.stationId
+                          ? `Live station ${current.stationId}, observed ${formatRelativeAge(current.observedAt)}. Tap to compare nearby NOAA weather stations`
+                          : 'View nearby NOAA weather stations'
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium transition-all hover:brightness-110 active:scale-[0.98]"
+                      style={{
+                        backgroundColor: sky.tileBackground,
+                        border: isStationPinned
+                          ? '1px solid var(--accent)'
+                          : '1px solid var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <Radio
+                        size={11}
+                        style={{ color: isStationPinned ? 'var(--accent)' : '#34d399' }}
+                        className="shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {current.stationId
+                          ? `${current.stationId} · ${formatRelativeAge(current.observedAt)}`
+                          : `${nearbyCount} stations`}
+                      </span>
+                      <ChevronRight size={11} aria-hidden="true" />
+                    </button>
                   )}
-                </p>
+                </div>
               )}
             </div>
           </div>
@@ -145,7 +187,7 @@ export function HeroCurrent({
           </div>
         </div>
 
-        <p className="mt-4 text-base font-medium leading-snug">{forecast.headline}</p>
+        <p className="mt-4 text-base font-medium leading-snug">{storyHeadline}</p>
 
         {degradedNws && (
           <p
@@ -160,11 +202,12 @@ export function HeroCurrent({
           </p>
         )}
 
-        {/* Live Daylight Sun Arc + 6 visual micro-gauges */}
+        {/* Live Daylight Sun Arc + Smart 2-Tile Spotlight + Compact Summary Strip */}
         <ConditionsGrid
           forecast={forecast}
           units={units}
           tileBackground={sky.tileBackground}
+          onOpenDetail={onOpenConditionDetail}
         />
       </div>
     </section>

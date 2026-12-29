@@ -1,4 +1,17 @@
-import type { HourlyPoint, WeatherIconKey } from '../../../shared/types';
+import type {
+  ForecastResponse,
+  HourlyPoint,
+  PressureTrend,
+  WeatherIconKey,
+} from '../../../shared/types';
+
+export type ConditionMetricId =
+  | 'wind'
+  | 'uv'
+  | 'dewpoint'
+  | 'humidity'
+  | 'pressure'
+  | 'visibility';
 
 export type SkyTimePhase = 'dawn' | 'day' | 'golden' | 'night';
 export type SkyAmbientKind = 'stars' | 'sunbeams' | 'rain' | 'snow' | 'storm' | 'clouds';
@@ -388,7 +401,45 @@ export function getWindDescriptor(speedMph: number): string {
   return 'Gale force';
 }
 
-export function getPressureInfo(pressureMb: number | null): {
+export function getPressureTrendArrow(trend: PressureTrend | null | undefined): string {
+  if (trend === 'rising') return '↑';
+  if (trend === 'falling') return '↓';
+  if (trend === 'steady') return '→';
+  return '';
+}
+
+/**
+ * Resolve 3-hour pressure trend from CurrentConditions, with a seamless client-side fallback
+ * for older cached forecasts that predate `current.pressureTrend`.
+ */
+export function resolvePressureTrend(forecast: ForecastResponse): {
+  trend: PressureTrend | null;
+  deltaMb3h: number | null;
+  arrow: string;
+} {
+  if (forecast.current.pressureTrend) {
+    return {
+      trend: forecast.current.pressureTrend,
+      deltaMb3h: forecast.current.pressureDeltaMb3h ?? null,
+      arrow: getPressureTrendArrow(forecast.current.pressureTrend),
+    };
+  }
+  const p0 = forecast.current.pressureMb ?? forecast.hourly[0]?.pressureMb ?? null;
+  const p3 = forecast.hourly[3]?.pressureMb ?? null;
+  if (p0 != null && p3 != null) {
+    const delta = Number((p3 - p0).toFixed(1));
+    const trend: PressureTrend =
+      delta >= 1.5 ? 'rising' : delta <= -1.5 ? 'falling' : 'steady';
+    return { trend, deltaMb3h: delta, arrow: getPressureTrendArrow(trend) };
+  }
+  return { trend: null, deltaMb3h: null, arrow: '' };
+}
+
+export function getPressureInfo(
+  pressureMb: number | null,
+  trend?: PressureTrend | null,
+  deltaMb3h?: number | null,
+): {
   label: string;
   /** Normalized needle position [0, 1] from 980 mb (Low) to 1040 mb (High) */
   fraction: number;
@@ -398,6 +449,24 @@ export function getPressureInfo(pressureMb: number | null): {
     return { label: 'Unavailable', fraction: 0.5, color: '#94a3b8' };
   }
   const fraction = Math.max(0.04, Math.min(0.96, (pressureMb - 980) / 60));
+
+  if (trend === 'falling') {
+    const fast = deltaMb3h != null && deltaMb3h <= -3;
+    return {
+      label: fast ? 'Falling fast' : 'Falling',
+      color: '#f59e0b',
+      fraction,
+    };
+  }
+  if (trend === 'rising') {
+    const fast = deltaMb3h != null && deltaMb3h >= 3;
+    return {
+      label: fast ? 'Rising fast' : 'Rising',
+      color: '#34d399',
+      fraction,
+    };
+  }
+
   if (pressureMb < 1005) return { label: 'Low pressure', color: '#f59e0b', fraction };
   if (pressureMb <= 1022) return { label: 'Steady · Normal', color: '#38bdf8', fraction };
   return { label: 'High pressure', color: '#34d399', fraction };
@@ -434,4 +503,59 @@ export function findTodayPeakUv(
   }
   if (!best) return null;
   return { peakUv: Math.round(best.uvIndex), peakHourIso: best.time };
+}
+
+/**
+ * Pick the single most notable secondary metric to pair alongside Wind in the 2-tile Hero row.
+ * Guarantees UV is never shown at night and promotes safety/comfort anomalies automatically.
+ */
+export function selectSpotlightMetric(forecast: ForecastResponse): ConditionMetricId {
+  const { current, hourly, daily } = forecast;
+  const nowHour = Number(current.time.slice(11, 13));
+  const safeHour = Number.isFinite(nowHour) ? nowHour : current.isDay ? 12 : 22;
+  const peakUv = findTodayPeakUv(hourly, daily[0]?.date);
+  const { deltaMb3h } = resolvePressureTrend(forecast);
+
+  // 1. Reduced visibility (< 6 mi: fog, heavy rain, smoke, mist)
+  if (current.visibilityMi !== null && current.visibilityMi < 6) {
+    return 'visibility';
+  }
+
+  // 2. Rapidly moving barometer (|Δ3h| >= 2.2 mb) or strong pressure extreme
+  if (
+    (deltaMb3h !== null && Math.abs(deltaMb3h) >= 2.2) ||
+    (current.pressureMb !== null && (current.pressureMb < 1004 || current.pressureMb > 1033))
+  ) {
+    return 'pressure';
+  }
+
+  // 3. Daytime active UV or upcoming moderate+ UV peak (never at night!)
+  if (
+    current.isDay &&
+    ((current.uvIndex !== null && current.uvIndex >= 2) ||
+      (peakUv !== null && peakUv.peakUv >= 3 && safeHour < 16))
+  ) {
+    return 'uv';
+  }
+
+  // 4. Muggy/humid (>= 62°F) or bone-dry (<= 25°F) dew point
+  if (current.dewPointF >= 62 || current.dewPointF <= 25) {
+    return 'dewpoint';
+  }
+
+  // 5. Damp (>= 82%) or parched (<= 25%) relative humidity
+  if (current.humidity >= 82 || current.humidity <= 25) {
+    return 'humidity';
+  }
+
+  // 6. Calm daytime fallback with nonzero UV; otherwise Dew Point comfort scale
+  if (
+    current.isDay &&
+    current.uvIndex !== null &&
+    (current.uvIndex >= 1 || (peakUv !== null && peakUv.peakUv >= 2 && safeHour < 15))
+  ) {
+    return 'uv';
+  }
+
+  return 'dewpoint';
 }

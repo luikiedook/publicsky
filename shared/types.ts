@@ -25,6 +25,7 @@ export type WeatherIconKey =
 
 export type PrecipIntensity = 'none' | 'drizzle' | 'light' | 'moderate' | 'heavy';
 export type PrecipType = 'none' | 'rain' | 'snow' | 'mix';
+export type PressureTrend = 'rising' | 'falling' | 'steady';
 export type UnitSystem = 'imperial' | 'metric';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type TextSizePreference = 'default' | 'large' | 'xlarge';
@@ -160,6 +161,8 @@ export interface CurrentConditions {
   uvIndex: number | null;
   visibilityMi: number | null;
   pressureMb: number | null;
+  pressureTrend?: PressureTrend | null;
+  pressureDeltaMb3h?: number | null;
   cloudCover: number | null;
   condition: string;
   icon: WeatherIconKey;
@@ -184,6 +187,8 @@ export interface HourlyPoint {
   windDirDeg: number | null;
   uvIndex: number;
   cloudCover: number;
+  visibilityMi?: number | null;
+  pressureMb?: number | null;
   condition: string;
   icon: WeatherIconKey;
   isDay: boolean;
@@ -245,6 +250,23 @@ export interface ModelConfidence {
   models: ModelComparisonEntry[];
 }
 
+export interface NearbyStationObservation {
+  stationId: string;
+  stationName: string;
+  distanceMi: number | null;
+  observedAt: string;
+  tempF: number;
+  feelsLikeF: number | null;
+  dewPointF: number | null;
+  humidity: number | null;
+  windSpeedMph: number | null;
+  windGustMph: number | null;
+  windDirDeg: number | null;
+  visibilityMi: number | null;
+  pressureMb: number | null;
+  condition: string | null;
+}
+
 export interface ForecastResponse {
   location: {
     lat: number;
@@ -267,6 +289,7 @@ export interface ForecastResponse {
   daily: DailyPoint[];
   alerts: WeatherAlert[];
   confidence: ModelConfidence;
+  nearbyStations?: NearbyStationObservation[];
   radar: {
     mode: 'conus' | 'mrms';
     mrmsRegion: 'alaska' | 'hawaii' | 'carib' | null;

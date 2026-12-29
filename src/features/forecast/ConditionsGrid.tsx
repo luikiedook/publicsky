@@ -1,5 +1,15 @@
 import { useId } from 'react';
-import { Droplets, Eye, Gauge, Sun, Sunrise, Sunset, Thermometer, Wind } from 'lucide-react';
+import {
+  ChevronRight,
+  Droplets,
+  Eye,
+  Gauge,
+  Sun,
+  Sunrise,
+  Sunset,
+  Thermometer,
+  Wind,
+} from 'lucide-react';
 import type { ForecastResponse, UnitSystem } from '../../../shared/types';
 import { compassDirection } from '../../../shared/weatherCodes';
 import {
@@ -19,28 +29,44 @@ import {
   getPressureInfo,
   getVisibilityInfo,
   getWindDescriptor,
+  resolvePressureTrend,
+  selectSpotlightMetric,
+  type ConditionMetricId,
 } from './skyTheme';
 
 interface ConditionsGridProps {
   forecast: ForecastResponse;
   units: UnitSystem;
   tileBackground: string;
+  onOpenDetail: (metric: ConditionMetricId) => void;
 }
 
 /**
- * Apple Weather / Dark Sky-inspired Live Daylight Sun Arc and 6 scannable visual micro-gauges
- * (Wind Compass Dial, UV Spectrum Bar, Dew Point Comfort Scale, Humidity Meter,
- * Barometric Pressure Arc, and Visibility Clarity Segments).
+ * Compact Dark Sky / Apple Weather hybrid conditions block:
+ * - Live Daylight Sun Arc
+ * - 1 clean row of 2 tappable visual micro-gauges (Wind + smart context-aware spotlight metric; never UV at night)
+ * - 1 whisper-thin tappable summary strip ("Humidity 50% · 30.33 inHg → · All 6 ›") opening the full Conditions Sheet
  */
-export function ConditionsGrid({ forecast, units, tileBackground }: ConditionsGridProps) {
+export function ConditionsGrid({
+  forecast,
+  units,
+  tileBackground,
+  onOpenDetail,
+}: ConditionsGridProps) {
   const { current, daily, hourly } = forecast;
   const today = daily[0];
 
   const daylight = computeDaylightProgress(current.time, today?.sunrise, today?.sunset);
+  const spotlight = selectSpotlightMetric(forecast);
+  const pressureTrendInfo = resolvePressureTrend(forecast);
   const peakUv = findTodayPeakUv(hourly, today?.date);
   const dewComfort = getDewPointComfort(current.dewPointF);
   const humidityLabel = getHumidityLabel(current.humidity);
-  const pressureInfo = getPressureInfo(current.pressureMb);
+  const pressureInfo = getPressureInfo(
+    current.pressureMb,
+    pressureTrendInfo.trend,
+    pressureTrendInfo.deltaMb3h,
+  );
   const visibilityInfo = getVisibilityInfo(current.visibilityMi);
 
   const windDir = compassDirection(current.windDirDeg);
@@ -57,72 +83,70 @@ export function ConditionsGrid({ forecast, units, tileBackground }: ConditionsGr
       ? `Peak ${peakUv.peakUv} at ${formatHourLabel(peakUv.peakHourIso, 1)}`
       : 'Low rest of day';
 
-  const tileStyle = {
+  const tileStyle: React.CSSProperties = {
     backgroundColor: tileBackground,
     border: '1px solid var(--border-hairline)',
   };
 
-  return (
-    <div
-      className="mt-5 space-y-2.5 pt-4"
-      style={{ borderTop: '1px solid var(--border-hairline)' }}
-    >
-      {/* Live Daylight Sun Arc strip */}
-      {daylight.available && today?.sunrise && today?.sunset && (
-        <DaylightSunArc
-          sunrise={today.sunrise}
-          sunset={today.sunset}
-          isDaytime={daylight.isDaytime}
-          progress={daylight.progress}
-          daylightDurationLabel={daylight.daylightDurationLabel}
-          statusLabel={daylight.statusLabel}
-          tileStyle={tileStyle}
-        />
-      )}
+  // Build concise inline summary pills for metrics not currently in the 2 spotlight tiles
+  const stripItems: Array<{ id: ConditionMetricId; text: string }> = [];
+  if (spotlight !== 'uv' && current.isDay && uvVal !== null && uvVal >= 1) {
+    stripItems.push({ id: 'uv', text: `UV ${uvVal}` });
+  }
+  if (spotlight !== 'humidity') {
+    stripItems.push({ id: 'humidity', text: `Humidity ${current.humidity}%` });
+  }
+  if (spotlight !== 'dewpoint') {
+    stripItems.push({ id: 'dewpoint', text: `Dew ${formatTemp(current.dewPointF, units)}` });
+  }
+  if (spotlight !== 'pressure' && current.pressureMb !== null) {
+    stripItems.push({
+      id: 'pressure',
+      text: `${formatPressure(current.pressureMb, units)}${pressureTrendInfo.arrow ? ` ${pressureTrendInfo.arrow}` : ''}`,
+    });
+  }
+  if (
+    spotlight !== 'visibility' &&
+    current.visibilityMi !== null &&
+    (current.visibilityMi < 9.5 || stripItems.length < 3)
+  ) {
+    stripItems.push({
+      id: 'visibility',
+      text: `Vis ${formatVisibility(current.visibilityMi, units)}`,
+    });
+  }
 
-      {/* 6 Visual Micro-Gauge Tiles */}
-      <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-        {/* 1. Wind Compass Dial */}
-        <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={tileStyle}>
-          <div className="min-w-0">
-            <dt
-              className="flex items-center gap-1 text-2xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Wind size={13} className="text-teal-400 shrink-0" aria-hidden="true" />
-              <span>Wind</span>
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular-nums truncate">
-              {formatWind(current.windSpeedMph, units)}
-              {windDir ? ` ${windDir}` : ''}
-            </dd>
-            <p className="mt-0.5 text-3xs tabular-nums truncate" style={{ color: 'var(--text-muted)' }}>
-              {windSub}
-            </p>
-          </div>
-          <WindCompassDial dirDeg={current.windDirDeg} calm={current.windSpeedMph < 1.5} />
-        </div>
+  const visibleStripItems = stripItems.slice(0, 3);
+  const stripTargetMetric: ConditionMetricId = visibleStripItems[0]?.id ?? 'pressure';
 
-        {/* 2. UV Index Spectrum Bar */}
-        <div className="flex flex-col justify-between rounded-xl px-3 py-2.5" style={tileStyle}>
-          <div className="flex items-center justify-between gap-1">
-            <dt
+  const renderSpotlightTile = () => {
+    if (spotlight === 'uv') {
+      return (
+        <button
+          type="button"
+          onClick={() => onOpenDetail('uv')}
+          aria-label={`UV Index ${uvVal ?? 0}, ${uvVal !== null ? formatUvCategory(uvVal) : ''}. Tap for 24-hour UV curve`}
+          className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+          style={tileStyle}
+        >
+          <div className="flex w-full items-center justify-between gap-1">
+            <span
               className="flex items-center gap-1 text-2xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
               <Sun size={13} className="text-amber-400 shrink-0" aria-hidden="true" />
               <span>UV Index</span>
-            </dt>
+            </span>
             {uvVal !== null && (
               <span className="text-3xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
                 {formatUvCategory(uvVal)}
               </span>
             )}
           </div>
-          <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+          <div className="mt-0.5 text-sm font-semibold tabular-nums">
             {uvVal !== null ? uvVal : '—'}
-          </dd>
-          <div className="mt-1.5">
+          </div>
+          <div className="mt-1.5 w-full">
             <div
               className="relative h-1.5 w-full rounded-full"
               style={{
@@ -142,87 +166,32 @@ export function ConditionsGrid({ forecast, units, tileBackground }: ConditionsGr
               {uvSub}
             </p>
           </div>
-        </div>
+        </button>
+      );
+    }
 
-        {/* 3. Dew Point Comfort Scale */}
-        <div className="flex flex-col justify-between rounded-xl px-3 py-2.5" style={tileStyle}>
-          <div className="flex items-center justify-between gap-1">
-            <dt
-              className="flex items-center gap-1 text-2xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Thermometer size={13} className="text-cyan-400 shrink-0" aria-hidden="true" />
-              <span>Dew Point</span>
-            </dt>
-            <span className="text-3xs font-semibold truncate" style={{ color: dewComfort.color }}>
-              {dewComfort.label}
-            </span>
-          </div>
-          <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-            {formatTemp(current.dewPointF, units)}
-          </dd>
-          <div className="mt-1.5">
-            <div
-              className="relative h-1.5 w-full rounded-full"
-              style={{
-                background:
-                  'linear-gradient(90deg, #38bdf8 0%, #22d3ee 28%, #34d399 54%, #fbbf24 76%, #f43f5e 100%)',
-              }}
-              aria-hidden="true"
-            >
-              <span
-                className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-slate-900/70 shadow"
-                style={{ left: `${(dewComfort.fraction * 100).toFixed(1)}%` }}
-              />
-            </div>
-            <p className="mt-1 text-3xs truncate" style={{ color: 'var(--text-muted)' }}>
-              Dry · Comfort · Muggy
-            </p>
-          </div>
-        </div>
-
-        {/* 4. Humidity Meter */}
-        <div className="flex flex-col justify-between rounded-xl px-3 py-2.5" style={tileStyle}>
-          <div className="flex items-center justify-between gap-1">
-            <dt
-              className="flex items-center gap-1 text-2xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Droplets size={13} className="text-sky-400 shrink-0" aria-hidden="true" />
-              <span>Humidity</span>
-            </dt>
-          </div>
-          <dd className="mt-0.5 text-sm font-semibold tabular-nums">{current.humidity}%</dd>
-          <div className="mt-1.5">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-current/12" aria-hidden="true">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${Math.max(4, Math.min(100, current.humidity))}%`,
-                  background: 'linear-gradient(90deg, #38bdf8, #0ea5e9)',
-                }}
-              />
-            </div>
-            <p className="mt-1 text-3xs truncate" style={{ color: 'var(--text-muted)' }}>
-              {humidityLabel}
-            </p>
-          </div>
-        </div>
-
-        {/* 5. Barometric Pressure Arc Gauge */}
-        <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={tileStyle}>
+    if (spotlight === 'pressure') {
+      return (
+        <button
+          type="button"
+          onClick={() => onOpenDetail('pressure')}
+          aria-label={`Barometric pressure ${formatPressure(current.pressureMb, units)}, ${pressureInfo.label}. Tap for 24-hour pressure curve`}
+          className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+          style={tileStyle}
+        >
           <div className="min-w-0">
-            <dt
+            <span
               className="flex items-center gap-1 text-2xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
               <Gauge size={13} className="text-indigo-400 shrink-0" aria-hidden="true" />
               <span>Pressure</span>
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular-nums truncate">
+            </span>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums truncate">
               {formatPressure(current.pressureMb, units)}
-            </dd>
-            <p className="mt-0.5 text-3xs truncate" style={{ color: 'var(--text-muted)' }}>
+              {pressureTrendInfo.arrow ? ` ${pressureTrendInfo.arrow}` : ''}
+            </div>
+            <p className="mt-0.5 text-3xs truncate" style={{ color: pressureInfo.color }}>
               {pressureInfo.label}
             </p>
           </div>
@@ -231,21 +200,30 @@ export function ConditionsGrid({ forecast, units, tileBackground }: ConditionsGr
             color={pressureInfo.color}
             available={current.pressureMb !== null}
           />
-        </div>
+        </button>
+      );
+    }
 
-        {/* 6. Visibility Clarity Segments */}
-        <div className="flex flex-col justify-between rounded-xl px-3 py-2.5" style={tileStyle}>
-          <dt
+    if (spotlight === 'visibility') {
+      return (
+        <button
+          type="button"
+          onClick={() => onOpenDetail('visibility')}
+          aria-label={`Visibility ${formatVisibility(current.visibilityMi, units)}, ${visibilityInfo.label}. Tap for 24-hour visibility curve`}
+          className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+          style={tileStyle}
+        >
+          <span
             className="flex items-center gap-1 text-2xs font-medium"
             style={{ color: 'var(--text-secondary)' }}
           >
             <Eye size={13} className="text-emerald-400 shrink-0" aria-hidden="true" />
             <span>Visibility</span>
-          </dt>
-          <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+          </span>
+          <div className="mt-0.5 text-sm font-semibold tabular-nums">
             {formatVisibility(current.visibilityMi, units)}
-          </dd>
-          <div className="mt-1.5">
+          </div>
+          <div className="mt-1.5 w-full">
             <div className="grid grid-cols-4 gap-1" aria-hidden="true">
               {[1, 2, 3, 4].map((seg) => (
                 <span
@@ -266,8 +244,171 @@ export function ConditionsGrid({ forecast, units, tileBackground }: ConditionsGr
               {visibilityInfo.label}
             </p>
           </div>
+        </button>
+      );
+    }
+
+    if (spotlight === 'humidity') {
+      return (
+        <button
+          type="button"
+          onClick={() => onOpenDetail('humidity')}
+          aria-label={`Humidity ${current.humidity}%, ${humidityLabel}. Tap for 24-hour humidity curve`}
+          className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+          style={tileStyle}
+        >
+          <span
+            className="flex items-center gap-1 text-2xs font-medium"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Droplets size={13} className="text-sky-400 shrink-0" aria-hidden="true" />
+            <span>Humidity</span>
+          </span>
+          <div className="mt-0.5 text-sm font-semibold tabular-nums">{current.humidity}%</div>
+          <div className="mt-1.5 w-full">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-current/12" aria-hidden="true">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.max(4, Math.min(100, current.humidity))}%`,
+                  background: 'linear-gradient(90deg, #38bdf8, #0ea5e9)',
+                }}
+              />
+            </div>
+            <p className="mt-1 text-3xs truncate" style={{ color: 'var(--text-muted)' }}>
+              {humidityLabel}
+            </p>
+          </div>
+        </button>
+      );
+    }
+
+    // Default secondary spotlight: Dew Point Comfort Scale
+    return (
+      <button
+        type="button"
+        onClick={() => onOpenDetail('dewpoint')}
+        aria-label={`Dew point ${formatTemp(current.dewPointF, units)}, ${dewComfort.label}. Tap for 24-hour dew point curve`}
+        className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+        style={tileStyle}
+      >
+        <div className="flex w-full items-center justify-between gap-1">
+          <span
+            className="flex items-center gap-1 text-2xs font-medium"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Thermometer size={13} className="text-cyan-400 shrink-0" aria-hidden="true" />
+            <span>Dew Point</span>
+          </span>
+          <span className="text-3xs font-semibold truncate" style={{ color: dewComfort.color }}>
+            {dewComfort.label}
+          </span>
         </div>
-      </dl>
+        <div className="mt-0.5 text-sm font-semibold tabular-nums">
+          {formatTemp(current.dewPointF, units)}
+        </div>
+        <div className="mt-1.5 w-full">
+          <div
+            className="relative h-1.5 w-full rounded-full"
+            style={{
+              background:
+                'linear-gradient(90deg, #38bdf8 0%, #22d3ee 28%, #34d399 54%, #fbbf24 76%, #f43f5e 100%)',
+            }}
+            aria-hidden="true"
+          >
+            <span
+              className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-slate-900/70 shadow"
+              style={{ left: `${(dewComfort.fraction * 100).toFixed(1)}%` }}
+            />
+          </div>
+          <p className="mt-1 text-3xs truncate" style={{ color: 'var(--text-muted)' }}>
+            Dry · Comfort · Muggy
+          </p>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <div
+      className="mt-4 space-y-2 pt-3.5"
+      style={{ borderTop: '1px solid var(--border-hairline)' }}
+    >
+      {/* Live Daylight Sun Arc strip */}
+      {daylight.available && today?.sunrise && today?.sunset && (
+        <DaylightSunArc
+          sunrise={today.sunrise}
+          sunset={today.sunset}
+          isDaytime={daylight.isDaytime}
+          progress={daylight.progress}
+          daylightDurationLabel={daylight.daylightDurationLabel}
+          statusLabel={daylight.statusLabel}
+          tileStyle={tileStyle}
+        />
+      )}
+
+      {/* Smart 1-Row Spotlight Pair: Wind + Most Notable Metric Right Now */}
+      <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => onOpenDetail('wind')}
+          aria-label={`Wind ${formatWind(current.windSpeedMph, units)}${windDir ? ` ${windDir}` : ''}, ${windSub}. Tap for 24-hour wind and gusts curve`}
+          className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-all hover:brightness-110 active:scale-[0.985]"
+          style={tileStyle}
+        >
+          <div className="min-w-0">
+            <span
+              className="flex items-center gap-1 text-2xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Wind size={13} className="text-teal-400 shrink-0" aria-hidden="true" />
+              <span>Wind</span>
+            </span>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums truncate">
+              {formatWind(current.windSpeedMph, units)}
+              {windDir ? ` ${windDir}` : ''}
+            </div>
+            <p className="mt-0.5 text-3xs tabular-nums truncate" style={{ color: 'var(--text-muted)' }}>
+              {windSub}
+            </p>
+          </div>
+          <WindCompassDial dirDeg={current.windDirDeg} calm={current.windSpeedMph < 1.5} />
+        </button>
+
+        {renderSpotlightTile()}
+      </div>
+
+      {/* Compact 1-line tappable summary strip for remaining conditions */}
+      <button
+        type="button"
+        onClick={() => onOpenDetail(stripTargetMetric)}
+        aria-label="View all 6 current weather conditions and 24-hour trends"
+        className="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left text-2xs transition-all hover:brightness-110 active:scale-[0.99]"
+        style={tileStyle}
+      >
+        <span
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums min-w-0"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {visibleStripItems.map((item, idx) => (
+            <span key={item.id} className="inline-flex items-center gap-2">
+              {idx > 0 && (
+                <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
+                  ·
+                </span>
+              )}
+              <span>{item.text}</span>
+            </span>
+          ))}
+        </span>
+        <span
+          className="inline-flex shrink-0 items-center gap-0.5 font-semibold"
+          style={{ color: 'var(--accent)' }}
+        >
+          <span>All 6</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </span>
+      </button>
     </div>
   );
 }
@@ -310,7 +451,7 @@ function DaylightSunArc({
 
   return (
     <div
-      className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+      className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2"
       style={tileStyle}
       aria-label={`Daylight: sunrise at ${formatClockTime(sunrise)}, sunset at ${formatClockTime(sunset)}. ${daylightDurationLabel}, ${statusLabel}.`}
     >
@@ -332,7 +473,7 @@ function DaylightSunArc({
       <div className="flex min-w-0 flex-1 flex-col items-center">
         <svg
           viewBox="0 0 220 50"
-          className="h-9 w-full max-w-[14rem] overflow-visible"
+          className="h-8 w-full max-w-[14rem] overflow-visible"
           aria-hidden="true"
         >
           <defs>
@@ -427,7 +568,7 @@ function DaylightSunArc({
   );
 }
 
-function WindCompassDial({ dirDeg, calm }: { dirDeg: number | null; calm: boolean }) {
+export function WindCompassDial({ dirDeg, calm }: { dirDeg: number | null; calm: boolean }) {
   // Meteorological windDirDeg is direction wind blows FROM; arrow points where air flows (+180°)
   const flowAngle = dirDeg !== null ? (dirDeg + 180) % 360 : 0;
 
@@ -475,7 +616,7 @@ function WindCompassDial({ dirDeg, calm }: { dirDeg: number | null; calm: boolea
   );
 }
 
-function PressureArcGauge({
+export function PressureArcGauge({
   fraction,
   color,
   available,
@@ -484,7 +625,7 @@ function PressureArcGauge({
   color: string;
   available: boolean;
 }) {
-  // Semi-circle from -125° (Low) to +125° (High) centered at (24, 24), radius 17
+  // Semi-circle from -120° (Low) to +120° (High) centered at (24, 22), radius 17
   const needleAngle = -120 + fraction * 240;
 
   return (

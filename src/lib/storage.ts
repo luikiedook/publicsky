@@ -26,6 +26,7 @@ const KEYS = {
   pushPrefs: 'publicsky:push-prefs:v1',
   visitCount: 'publicsky:visit-count:v1',
   installDismissedAt: 'publicsky:install-dismissed-at:v1',
+  preferredStation: 'publicsky:preferred-station:v1',
 };
 
 export const DEFAULT_US_LOCATIONS: SavedLocation[] = [
@@ -369,6 +370,27 @@ export function isInstallPromptDismissed(nowMs = Date.now(), cooldownDays = 30):
 export function dismissInstallPrompt(nowMs = Date.now()): void {
   try {
     localStorage.setItem(KEYS.installDismissedAt, String(nowMs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPreferredStationId(): string | null {
+  try {
+    const raw = localStorage.getItem(KEYS.preferredStation)?.trim();
+    return raw ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePreferredStationId(stationId: string | null): void {
+  try {
+    if (!stationId) {
+      localStorage.removeItem(KEYS.preferredStation);
+    } else {
+      localStorage.setItem(KEYS.preferredStation, stationId);
+    }
   } catch {
     // ignore
   }

@@ -15,6 +15,7 @@ import {
 
 interface DailyForecastProps {
   daily: DailyPoint[];
+  currentTempF?: number;
   units: UnitSystem;
   latitude?: number;
   highlightedDayDate?: string | null;
@@ -28,6 +29,7 @@ interface DailyForecastProps {
  */
 export function DailyForecast({
   daily,
+  currentTempF,
   units,
   latitude,
   highlightedDayDate = null,
@@ -107,16 +109,35 @@ export function DailyForecast({
                   {formatTemp(day.tempLowF, units)}
                 </span>
 
-                {/* Dark Sky proportional temperature bar */}
-                <div className="relative mx-1.5 h-2 flex-1 min-w-[2.25rem] rounded-full bg-current/10 overflow-hidden">
-                  <div
-                    className="absolute top-0 h-full rounded-full"
-                    style={{
-                      left: `${leftPct.toFixed(1)}%`,
-                      width: `${Math.min(100 - leftPct, widthPct).toFixed(1)}%`,
-                      background: `linear-gradient(90deg, ${lowColor}, ${midColor}, ${highColor})`,
-                    }}
-                  />
+                {/* Dark Sky proportional temperature bar + live "Now" marker dot on Today */}
+                <div className="relative mx-1.5 h-2 flex-1 min-w-[2.25rem]">
+                  <div className="relative h-full w-full overflow-hidden rounded-full bg-current/10">
+                    <div
+                      className="absolute top-0 h-full rounded-full"
+                      style={{
+                        left: `${leftPct.toFixed(1)}%`,
+                        width: `${Math.min(100 - leftPct, widthPct).toFixed(1)}%`,
+                        background: `linear-gradient(90deg, ${lowColor}, ${midColor}, ${highColor})`,
+                      }}
+                    />
+                  </div>
+                  {idx === 0 && currentTempF !== undefined && Number.isFinite(currentTempF) && (
+                    <span
+                      aria-hidden="true"
+                      title={`Now: ${formatTemp(currentTempF, units)}`}
+                      className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                      style={{
+                        left: `${Math.max(
+                          leftPct + 1,
+                          Math.min(
+                            leftPct + Math.min(100 - leftPct, widthPct) - 1,
+                            ((currentTempF - weekMin) / weekSpan) * 100,
+                          ),
+                        ).toFixed(1)}%`,
+                        boxShadow: '0 0 0 2px rgba(15, 23, 42, 0.82), 0 1px 3px rgba(0, 0, 0, 0.35)',
+                      }}
+                    />
+                  )}
                 </div>
 
                 <span className="min-w-[2.5rem] shrink-0 text-right text-sm font-semibold tabular-nums">
