@@ -81,7 +81,7 @@ export function WelcomeScreen({
         {/* Brand hero */}
         <div className="flex flex-col items-center text-center">
           <img
-            src="/icon.svg"
+            src="/icon-192.png"
             alt="PublicSky"
             width={56}
             height={56}

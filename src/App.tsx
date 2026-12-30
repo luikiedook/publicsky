@@ -844,7 +844,7 @@ export function App() {
           {/* Brand + Location button */}
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/icon.svg"
+              src="/icon-192.png"
               alt=""
               width={26}
               height={26}
