@@ -16,6 +16,7 @@ export default defineConfig({
         'icon-512.png',
         'icon-maskable-512.png',
         'apple-touch-icon.png',
+        'moon-nasa.webp',
         'og-image.png',
         'push-sw.js',
       ],
@@ -53,7 +54,7 @@ export default defineConfig({
       },
       workbox: {
         importScripts: ['/push-sw.js'],
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
         globIgnores: ['**/maplibre-*'],
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
