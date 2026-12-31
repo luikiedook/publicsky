@@ -265,7 +265,7 @@ export function isIosDevice(): boolean {
 export function formatGeolocationError(code: number | undefined, isIos: boolean): string {
   if (code === 1) {
     return isIos
-      ? 'Location access is off. On iPhone, go to Settings → Privacy & Security → Location Services → Safari Websites → While Using the App (or tap aA → Website Settings → Location in Safari).'
+      ? 'Location access is off. On iPhone, tap the Page Menu icon on the left of Safari’s address bar (or aA on older iOS) → Website Settings → Location → Allow, or go to Settings → Privacy & Security → Location Services → Safari Websites → While Using the App.'
       : 'Location access was denied. Enable location permissions in your browser settings to use GPS.';
   }
   if (code === 3) {
